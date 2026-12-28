@@ -3,4 +3,5 @@
     <external-path name="my_images" path="." />
     <cache-path name="my_cache_images" path="." />
     <cache-path name="shared_pdfs" path="shared_pdfs/" />
+    <cache-path name="shared_reports" path="shared_reports/" />
 </paths>

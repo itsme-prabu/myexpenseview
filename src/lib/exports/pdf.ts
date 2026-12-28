@@ -6,6 +6,13 @@ import type {
 } from "@/types/finance";
 import type { CategoryBreakdownItem } from "@/lib/calculations/dashboard";
 import { calculateLoanTotals } from "@/lib/calculations/dashboard";
+import {
+  bytesToBase64,
+  dispatchFileToAndroid,
+  downloadBlobInBrowser,
+  isAndroidNativeFileSupported,
+  type NativeFileResultPayload,
+} from "@/lib/exports/native-download";
 
 export interface PdfExportOptions {
   title: string;
@@ -40,30 +47,10 @@ export interface GeneratedPdfResult {
   usedRupeeFont: boolean;
 }
 
-interface NativePdfBridge {
-  savePdfWithPicker?: (base64Data: string, filename: string) => void;
-  sharePdf?: (base64Data: string, filename: string) => void;
-}
-
-export interface NativePdfResultPayload {
-  status: "saved" | "shared" | "cancelled" | "error";
-  message: string;
-  filename: string;
-}
+export type { NativeFileResultPayload as NativePdfResultPayload };
 
 let cachedRegularBase64: string | null = null;
 let cachedBoldBase64: string | null = null;
-
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  const chunkSize = 0x8000;
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
-    binary += String.fromCharCode(...slice);
-  }
-  return btoa(binary);
-}
 
 async function fetchFontBase64(url: string): Promise<string> {
   const res = await fetch(url);
@@ -71,7 +58,7 @@ async function fetchFontBase64(url: string): Promise<string> {
     throw new Error(`Failed to fetch font: ${res.status}`);
   }
   const buffer = await res.arrayBuffer();
-  return arrayBufferToBase64(buffer);
+  return bytesToBase64(buffer);
 }
 
 async function ensureUnicodeFonts(): Promise<{
@@ -297,10 +284,11 @@ export async function generateReportPdf(
       styles: {
         font: fontFamily,
         fontSize: 8.8,
-        cellPadding: 2.8,
+        cellPadding: { top: 2.8, right: 3, bottom: 2.8, left: 3 },
         textColor: [30, 41, 59],
         lineColor: [229, 234, 245],
         lineWidth: 0.2,
+        valign: "middle",
       },
       headStyles: {
         fillColor: accentRgb,
@@ -312,9 +300,18 @@ export async function generateReportPdf(
         fillColor: [248, 250, 254],
       },
       columnStyles: {
+        0: { halign: "left" },
         1: { halign: "center", cellWidth: 22 },
         2: { halign: "right", cellWidth: 38, fontStyle: "bold" },
         3: { halign: "right", cellWidth: 22 },
+      },
+      didParseCell: (hookData) => {
+        if (hookData.section === "head") {
+          if (hookData.column.index === 1) hookData.cell.styles.halign = "center";
+          if (hookData.column.index === 2 || hookData.column.index === 3) {
+            hookData.cell.styles.halign = "right";
+          }
+        }
       },
     });
 
@@ -343,10 +340,11 @@ export async function generateReportPdf(
       styles: {
         font: fontFamily,
         fontSize: 8.8,
-        cellPadding: 2.8,
+        cellPadding: { top: 2.8, right: 3, bottom: 2.8, left: 3 },
         textColor: [30, 41, 59],
         lineColor: [229, 234, 245],
         lineWidth: 0.2,
+        valign: "middle",
       },
       headStyles: {
         fillColor: sidebarRgb,
@@ -358,9 +356,15 @@ export async function generateReportPdf(
         fillColor: [248, 250, 254],
       },
       columnStyles: {
+        0: { halign: "left" },
         1: { halign: "right", cellWidth: 34 },
         2: { halign: "right", cellWidth: 34 },
         3: { halign: "right", cellWidth: 34, fontStyle: "bold" },
+      },
+      didParseCell: (hookData) => {
+        if (hookData.section === "head" && hookData.column.index >= 1) {
+          hookData.cell.styles.halign = "right";
+        }
       },
     });
 
@@ -387,7 +391,7 @@ export async function generateReportPdf(
         startY: y,
         margin: { left: marginX, right: marginX, bottom: 18 },
         showHead: "everyPage",
-        head: [["Date", "Category", "Description", "Method", "Amount"]],
+        head: [["Date", "Category", "Description", "Payment Method", "Amount"]],
         body: options.transactions.map((tx) => [
           tx.date,
           tx.categoryName,
@@ -398,29 +402,34 @@ export async function generateReportPdf(
         styles: {
           font: fontFamily,
           fontSize: 8.1,
-          cellPadding: 2.5,
+          cellPadding: { top: 2.6, right: 2.5, bottom: 2.6, left: 2.5 },
           textColor: [30, 41, 59],
           lineColor: [229, 234, 245],
           lineWidth: 0.2,
           overflow: "linebreak",
+          valign: "middle",
         },
         headStyles: {
           fillColor: sidebarRgb,
           textColor: [255, 255, 255],
           fontStyle: "bold",
-          fontSize: 8.1,
+          fontSize: 8,
+          valign: "middle",
         },
         alternateRowStyles: {
           fillColor: [248, 250, 254],
         },
         columnStyles: {
-          0: { cellWidth: 23 },
-          1: { cellWidth: 32, fontStyle: "bold" },
-          2: { cellWidth: "auto" },
-          3: { cellWidth: 26 },
+          0: { halign: "left", cellWidth: 22 },
+          1: { halign: "left", cellWidth: 30, fontStyle: "bold" },
+          2: { halign: "left", cellWidth: "auto" },
+          3: { halign: "left", cellWidth: 27 },
           4: { halign: "right", cellWidth: 30, fontStyle: "bold" },
         },
         didParseCell: (hookData) => {
+          if (hookData.section === "head" && hookData.column.index === 4) {
+            hookData.cell.styles.halign = "right";
+          }
           if (hookData.section === "body" && hookData.column.index === 4) {
             const tx = options.transactions[hookData.row.index];
             if (!tx) return;
@@ -459,10 +468,11 @@ export async function generateReportPdf(
       styles: {
         font: fontFamily,
         fontSize: 8.8,
-        cellPadding: 2.8,
+        cellPadding: { top: 2.8, right: 3, bottom: 2.8, left: 3 },
         textColor: [30, 41, 59],
         lineColor: [229, 234, 245],
         lineWidth: 0.2,
+        valign: "middle",
       },
       headStyles: {
         fillColor: accentRgb,
@@ -470,7 +480,13 @@ export async function generateReportPdf(
         fontStyle: "bold",
       },
       columnStyles: {
+        0: { halign: "left" },
         1: { halign: "right", cellWidth: 42, fontStyle: "bold" },
+      },
+      didParseCell: (hookData) => {
+        if (hookData.section === "head" && hookData.column.index === 1) {
+          hookData.cell.styles.halign = "right";
+        }
       },
     });
 
@@ -503,10 +519,11 @@ export async function generateReportPdf(
       styles: {
         font: fontFamily,
         fontSize: 8.8,
-        cellPadding: 2.8,
+        cellPadding: { top: 2.8, right: 3, bottom: 2.8, left: 3 },
         textColor: [30, 41, 59],
         lineColor: [229, 234, 245],
         lineWidth: 0.2,
+        valign: "middle",
       },
       headStyles: {
         fillColor: sidebarRgb,
@@ -514,7 +531,13 @@ export async function generateReportPdf(
         fontStyle: "bold",
       },
       columnStyles: {
+        0: { halign: "left" },
         1: { halign: "right", cellWidth: 42, fontStyle: "bold" },
+      },
+      didParseCell: (hookData) => {
+        if (hookData.section === "head" && hookData.column.index === 1) {
+          hookData.cell.styles.halign = "right";
+        }
       },
     });
   }
@@ -557,88 +580,18 @@ export async function generateReportPdf(
   };
 }
 
-function getNativeBridge(): NativePdfBridge | null {
-  if (typeof window === "undefined") return null;
-  const win = window as Window & { MyExpenseViewNative?: NativePdfBridge };
-  return win.MyExpenseViewNative ?? null;
-}
-
 export function isAndroidNativePdfSupported(): boolean {
-  const bridge = getNativeBridge();
-  return typeof bridge?.savePdfWithPicker === "function";
+  return isAndroidNativeFileSupported("application/pdf");
 }
 
 export function downloadPdfInBrowser(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.setAttribute("download", filename);
-  link.rel = "noopener";
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  downloadBlobInBrowser(blob, filename);
 }
 
 export function dispatchPdfToAndroid(
   mode: "save" | "share",
   base64: string,
   filename: string
-): Promise<NativePdfResultPayload> {
-  const bridge = getNativeBridge();
-  if (!bridge) {
-    return Promise.resolve({
-      status: "error",
-      message: "Android native bridge is unavailable.",
-      filename,
-    });
-  }
-
-  return new Promise((resolve) => {
-    const win = window as Window & {
-      __mevPdfResult?: (payload: NativePdfResultPayload) => void;
-    };
-
-    const timeout = window.setTimeout(() => {
-      win.__mevPdfResult = undefined;
-      resolve({
-        status: mode === "share" ? "shared" : "saved",
-        message:
-          mode === "share"
-            ? "Share sheet opened."
-            : "PDF save flow started.",
-        filename,
-      });
-    }, 60_000);
-
-    win.__mevPdfResult = (payload: NativePdfResultPayload) => {
-      window.clearTimeout(timeout);
-      win.__mevPdfResult = undefined;
-      resolve(payload);
-    };
-
-    try {
-      if (mode === "save" && typeof bridge.savePdfWithPicker === "function") {
-        bridge.savePdfWithPicker(base64, filename);
-      } else if (mode === "share" && typeof bridge.sharePdf === "function") {
-        bridge.sharePdf(base64, filename);
-      } else {
-        window.clearTimeout(timeout);
-        win.__mevPdfResult = undefined;
-        resolve({
-          status: "error",
-          message: "This Android app version does not support PDF actions yet.",
-          filename,
-        });
-      }
-    } catch (err) {
-      window.clearTimeout(timeout);
-      win.__mevPdfResult = undefined;
-      resolve({
-        status: "error",
-        message: err instanceof Error ? err.message : "Failed to launch PDF action.",
-        filename,
-      });
-    }
-  });
+): Promise<NativeFileResultPayload> {
+  return dispatchFileToAndroid(mode, base64, filename, "application/pdf");
 }

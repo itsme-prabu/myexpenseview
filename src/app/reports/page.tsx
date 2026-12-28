@@ -13,6 +13,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import {
   Download,
   FileDown,
+  FileSpreadsheet,
   FileText,
   FolderDown,
   Loader2,
@@ -36,6 +37,16 @@ import {
 } from "@/lib/calculations/dashboard";
 import { buildReportCsv, triggerCsvDownload } from "@/lib/exports/csv";
 import {
+  downloadExcelInBrowser,
+  generateReportExcel,
+  XLSX_MIME_TYPE,
+} from "@/lib/exports/excel";
+import {
+  dispatchFileToAndroid,
+  isAndroidNativeFileSupported,
+  stringToBase64Utf8,
+} from "@/lib/exports/native-download";
+import {
   dispatchPdfToAndroid,
   downloadPdfInBrowser,
   generateReportPdf,
@@ -45,6 +56,14 @@ import { formatINR, formatSignedINR } from "@/lib/formatting/currency";
 import { cn } from "@/lib/utils";
 
 type ReportType = "monthly" | "yearly" | "custom";
+type ExportFormat = "pdf" | "csv" | "xlsx";
+
+const CSV_MIME_TYPE = "text/csv";
+const FORMAT_LABELS: Record<ExportFormat, string> = {
+  pdf: "PDF",
+  csv: "CSV",
+  xlsx: "Excel",
+};
 
 export default function ReportsPage() {
   const { allTransactions, activeMonthKey, activeDataset, budgetsForMonth } =
@@ -56,14 +75,17 @@ export default function ReportsPage() {
   const [fromDate, setFromDate] = useState("2024-10-01");
   const [toDate, setToDate] = useState("2024-10-31");
   const [generatedDateLabel, setGeneratedDateLabel] = useState("");
-  const [pdfBusy, setPdfBusy] = useState(false);
-  const [pdfStatus, setPdfStatus] = useState<string>("");
+  const [exportBusy, setExportBusy] = useState<ExportFormat | null>(null);
+  const [exportStatus, setExportStatus] = useState<string>("");
   const [isAndroidPdf, setIsAndroidPdf] = useState(false);
-  const [androidPdfModalOpen, setAndroidPdfModalOpen] = useState(false);
+  const [isAndroidGenericFile, setIsAndroidGenericFile] = useState(false);
+  const [androidExportModal, setAndroidExportModal] =
+    useState<ExportFormat | null>(null);
 
   useEffect(() => {
     setGeneratedDateLabel(format(new Date(), "MMM dd, yyyy"));
     setIsAndroidPdf(isAndroidNativePdfSupported());
+    setIsAndroidGenericFile(isAndroidNativeFileSupported());
   }, []);
 
   const [includeSummary, setIncludeSummary] = useState(true);
@@ -118,12 +140,17 @@ export default function ReportsPage() {
         ? `Yearly Report (${fromDate.slice(0, 4)})`
         : `Custom Report (${fromDate} to ${toDate})`;
 
-  const handleDownloadCsv = () => {
-    const rangeErr = validateDateRange(fromDate, toDate);
-    if (rangeErr) {
-      toast.error(rangeErr);
-      return;
-    }
+  const anySectionSelected =
+    includeSummary ||
+    includeCategories ||
+    includeTransactions ||
+    includeBudgets ||
+    includeShared ||
+    includeLoans;
+
+  const isBusy = exportBusy !== null;
+
+  const buildCsvPayload = () => {
     const csv = buildReportCsv({
       title: reportTitle,
       fromDate,
@@ -145,36 +172,155 @@ export default function ReportsPage() {
       shared: sharedSummary,
       loans: loanSummary,
     });
+    const filename = `myexpenseview-report-${fromDate}-to-${toDate}.csv`;
+    return { csv, filename };
+  };
 
-    triggerCsvDownload(
-      `myexpenseview-report-${fromDate}-to-${toDate}.csv`,
-      csv
-    );
-    toast.success("CSV report downloaded");
+  const runCsvExport = async (mode: "browser" | "save" | "share") => {
+    if (isBusy) return;
+    const rangeErr = validateDateRange(fromDate, toDate);
+    if (rangeErr) {
+      toast.error(rangeErr);
+      return;
+    }
+    if (!anySectionSelected) {
+      toast.error("Select at least one section to include in the CSV.");
+      return;
+    }
+
+    setExportBusy("csv");
+    setExportStatus("Preparing CSV...");
+    try {
+      const { csv, filename } = buildCsvPayload();
+      if (mode === "browser") {
+        triggerCsvDownload(filename, csv);
+        toast.success(`CSV downloaded: ${filename}`);
+      } else {
+        setAndroidExportModal(null);
+        setExportStatus(
+          mode === "save" ? "Opening file picker..." : "Opening share sheet..."
+        );
+        const outcome = await dispatchFileToAndroid(
+          mode,
+          stringToBase64Utf8(csv),
+          filename,
+          CSV_MIME_TYPE
+        );
+        if (outcome.status === "saved") {
+          toast.success(`CSV saved: ${outcome.filename}`);
+        } else if (outcome.status === "shared") {
+          toast.success("Share sheet opened.");
+        } else if (outcome.status === "cancelled") {
+          toast.message("CSV save cancelled.");
+        } else {
+          toast.error(outcome.message || "Could not export CSV.");
+        }
+      }
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? `Failed to export CSV: ${err.message}`
+          : "Failed to export CSV. Please try again."
+      );
+    } finally {
+      setExportBusy(null);
+      setExportStatus("");
+    }
+  };
+
+  const runExcelExport = async (mode: "browser" | "save" | "share") => {
+    if (isBusy) return;
+    const rangeErr = validateDateRange(fromDate, toDate);
+    if (rangeErr) {
+      toast.error(rangeErr);
+      return;
+    }
+    if (!anySectionSelected) {
+      toast.error("Select at least one section to include in Excel.");
+      return;
+    }
+
+    setExportBusy("xlsx");
+    setExportStatus("Generating Excel...");
+    try {
+      const result = await generateReportExcel({
+        title: reportTitle,
+        fromDate,
+        toDate,
+        generatedLabel: generatedDateLabel || format(new Date(), "MMM dd, yyyy"),
+        accentHex: theme.preview.accent,
+        sidebarHex: theme.preview.sidebar,
+        includeSummary,
+        includeCategories,
+        includeTransactions,
+        includeBudgets,
+        includeShared,
+        includeLoans,
+        totalIncome: summary.totalIncome,
+        totalExpenses: summary.totalExpenses,
+        recordedSavings: summary.recordedSavings,
+        netBalance: summary.currentBalance,
+        savingsRate: summary.savingsRate,
+        categories,
+        transactions: matchingTx,
+        budgets: budgetsForMonth,
+        shared: sharedSummary,
+        loans: loanSummary,
+      });
+
+      if (mode === "browser") {
+        downloadExcelInBrowser(result.blob, result.filename);
+        toast.success(
+          `Excel downloaded (${result.sheetCount} ${result.sheetCount === 1 ? "sheet" : "sheets"})`
+        );
+      } else {
+        setAndroidExportModal(null);
+        setExportStatus(
+          mode === "save" ? "Opening file picker..." : "Opening share sheet..."
+        );
+        const outcome = await dispatchFileToAndroid(
+          mode,
+          result.base64,
+          result.filename,
+          XLSX_MIME_TYPE
+        );
+        if (outcome.status === "saved") {
+          toast.success(`Excel saved: ${outcome.filename}`);
+        } else if (outcome.status === "shared") {
+          toast.success("Share sheet opened.");
+        } else if (outcome.status === "cancelled") {
+          toast.message("Excel save cancelled.");
+        } else {
+          toast.error(outcome.message || "Could not export Excel file.");
+        }
+      }
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? `Failed to generate Excel: ${err.message}`
+          : "Failed to generate Excel file. Please try again."
+      );
+    } finally {
+      setExportBusy(null);
+      setExportStatus("");
+    }
   };
 
   const runPdfExport = async (mode: "browser" | "save" | "share") => {
-    if (pdfBusy) return;
+    if (isBusy) return;
     const rangeErr = validateDateRange(fromDate, toDate);
     if (rangeErr) {
       toast.error(rangeErr);
       return;
     }
 
-    if (
-      !includeSummary &&
-      !includeCategories &&
-      !includeTransactions &&
-      !includeBudgets &&
-      !includeShared &&
-      !includeLoans
-    ) {
+    if (!anySectionSelected) {
       toast.error("Select at least one section to include in the PDF.");
       return;
     }
 
-    setPdfBusy(true);
-    setPdfStatus("Generating PDF...");
+    setExportBusy("pdf");
+    setExportStatus("Generating PDF...");
     try {
       const result = await generateReportPdf(
         {
@@ -201,7 +347,7 @@ export default function ReportsPage() {
           shared: sharedSummary,
           loans: loanSummary,
         },
-        (msg) => setPdfStatus(msg)
+        (msg) => setExportStatus(msg)
       );
 
       if (mode === "browser") {
@@ -210,8 +356,8 @@ export default function ReportsPage() {
           `PDF downloaded (${result.pageCount} ${result.pageCount === 1 ? "page" : "pages"})`
         );
       } else {
-        setAndroidPdfModalOpen(false);
-        setPdfStatus(
+        setAndroidExportModal(null);
+        setExportStatus(
           mode === "save" ? "Opening file picker..." : "Opening share sheet..."
         );
         const outcome = await dispatchPdfToAndroid(
@@ -220,7 +366,7 @@ export default function ReportsPage() {
           result.filename
         );
         if (outcome.status === "saved") {
-          toast.success("PDF saved to your device!");
+          toast.success(`PDF saved: ${outcome.filename}`);
         } else if (outcome.status === "shared") {
           toast.success("Share sheet opened.");
         } else if (outcome.status === "cancelled") {
@@ -236,28 +382,46 @@ export default function ReportsPage() {
           : "Failed to generate PDF. Please try again."
       );
     } finally {
-      setPdfBusy(false);
-      setPdfStatus("");
+      setExportBusy(null);
+      setExportStatus("");
     }
   };
 
-  const handleDownloadPdfClick = () => {
+  const handleDownloadClick = (formatType: ExportFormat) => {
     const rangeErr = validateDateRange(fromDate, toDate);
     if (rangeErr) {
       toast.error(rangeErr);
       return;
     }
-    if (isAndroidPdf) {
-      setAndroidPdfModalOpen(true);
-    } else {
-      void runPdfExport("browser");
+    if (!anySectionSelected) {
+      toast.error(
+        `Select at least one section to include in the ${FORMAT_LABELS[formatType]}.`
+      );
+      return;
     }
+
+    const useAndroidModal =
+      formatType === "pdf" ? isAndroidPdf : isAndroidGenericFile;
+    if (useAndroidModal) {
+      setAndroidExportModal(formatType);
+      return;
+    }
+    if (formatType === "csv") void runCsvExport("browser");
+    else if (formatType === "xlsx") void runExcelExport("browser");
+    else void runPdfExport("browser");
+  };
+
+  const triggerAndroidAction = (mode: "save" | "share") => {
+    if (!androidExportModal) return;
+    if (androidExportModal === "csv") void runCsvExport(mode);
+    else if (androidExportModal === "xlsx") void runExcelExport(mode);
+    else void runPdfExport(mode);
   };
 
   return (
     <AppShell
       title="Reports"
-      subtitle="Download real PDFs, export CSV spreadsheets, or print summaries"
+      subtitle="Download PDF, Excel (.xlsx), or CSV reports, or print summaries"
     >
       <div className="space-y-5">
         {/* Controls (hidden when printing) */}
@@ -389,31 +553,58 @@ export default function ReportsPage() {
             <div className="flex flex-wrap gap-2.5">
               <button
                 type="button"
-                onClick={handleDownloadCsv}
-                disabled={pdfBusy}
+                onClick={() => handleDownloadClick("csv")}
+                disabled={isBusy}
                 className="mev-btn inline-flex h-10 items-center gap-2 rounded-full border border-border bg-surface px-4 text-xs font-bold text-foreground shadow-xs hover:border-accent/40 hover:bg-accent-soft disabled:opacity-55 sm:px-5"
               >
-                <Download className="h-4 w-4 text-accent" />
-                Download CSV
+                {exportBusy === "csv" ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                ) : (
+                  <Download className="h-4 w-4 text-accent" />
+                )}
+                <span>
+                  {exportBusy === "csv" ? exportStatus || "Exporting..." : "Download CSV"}
+                </span>
               </button>
               <button
                 type="button"
-                onClick={handleDownloadPdfClick}
-                disabled={pdfBusy}
+                onClick={() => handleDownloadClick("xlsx")}
+                disabled={isBusy}
+                className="mev-btn inline-flex h-10 items-center gap-2 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-4 text-xs font-bold text-emerald-700 shadow-xs hover:border-emerald-500/60 hover:bg-emerald-500/15 disabled:opacity-55 dark:text-emerald-300 sm:px-5"
+              >
+                {exportBusy === "xlsx" ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <FileSpreadsheet className="h-4 w-4" />
+                )}
+                <span>
+                  {exportBusy === "xlsx"
+                    ? exportStatus || "Generating Excel..."
+                    : "Download Excel"}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDownloadClick("pdf")}
+                disabled={isBusy}
                 className="mev-cta inline-flex h-10 items-center gap-2 rounded-full px-4 text-xs font-bold disabled:opacity-65 sm:px-5"
               >
-                {pdfBusy ? (
+                {exportBusy === "pdf" ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
                   <FileDown className="h-4 w-4" />
                 )}
-                <span>{pdfBusy ? pdfStatus || "Generating PDF..." : "Download PDF"}</span>
+                <span>
+                  {exportBusy === "pdf"
+                    ? exportStatus || "Generating PDF..."
+                    : "Download PDF"}
+                </span>
               </button>
               {!isAndroidPdf && (
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  disabled={pdfBusy}
+                  disabled={isBusy}
                   className="mev-btn inline-flex h-10 items-center gap-2 rounded-full border border-border bg-surface px-4 text-xs font-bold text-foreground shadow-xs hover:border-accent/40 hover:bg-accent-soft disabled:opacity-55"
                 >
                   <Printer className="h-4 w-4 text-muted" />
@@ -489,33 +680,33 @@ export default function ReportsPage() {
               <h3 className="text-sm font-bold uppercase tracking-wider text-muted">
                 Category Breakdown
               </h3>
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-xs sm:text-sm">
+              <div className="overflow-x-auto rounded-xl border border-border/70">
+                <table className="w-full table-fixed border-collapse text-left text-xs sm:text-sm">
                   <thead>
-                    <tr className="border-b border-border text-[11px] font-bold uppercase text-muted">
-                      <th className="py-2">Category</th>
-                      <th className="py-2 text-center">Entries</th>
-                      <th className="py-2 text-right">Amount</th>
-                      <th className="py-2 text-right">Share</th>
+                    <tr className="border-b border-border bg-surface-muted/70 text-[11px] font-bold uppercase tracking-wide text-muted">
+                      <th className="px-3 py-2.5">Category</th>
+                      <th className="w-[88px] px-3 py-2.5 text-center">Entries</th>
+                      <th className="w-[128px] px-3 py-2.5 text-right">Amount</th>
+                      <th className="w-[84px] px-3 py-2.5 text-right">Share</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/70">
                     {categories.map((cat) => (
-                      <tr key={cat.name}>
-                        <td className="py-2 font-semibold text-foreground">
+                      <tr key={cat.name} className="hover:bg-surface-muted/35">
+                        <td className="px-3 py-2.5 font-semibold text-foreground break-words">
                           <span
-                            className="mr-2 inline-block h-2.5 w-2.5 rounded-full"
+                            className="mr-2 inline-block h-2.5 w-2.5 rounded-full align-middle"
                             style={{ backgroundColor: cat.color }}
                           />
                           {cat.name}
                         </td>
-                        <td className="py-2 text-center text-muted">
+                        <td className="px-3 py-2.5 text-center text-muted tabular-nums">
                           {cat.count}
                         </td>
-                        <td className="py-2 text-right font-bold tabular-nums">
+                        <td className="px-3 py-2.5 text-right font-bold tabular-nums whitespace-nowrap">
                           {formatINR(cat.amount)}
                         </td>
-                        <td className="py-2 text-right text-muted tabular-nums">
+                        <td className="px-3 py-2.5 text-right text-muted tabular-nums whitespace-nowrap">
                           {cat.percentage}%
                         </td>
                       </tr>
@@ -531,29 +722,29 @@ export default function ReportsPage() {
               <h3 className="text-sm font-bold uppercase tracking-wider text-muted">
                 Budget Comparison
               </h3>
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-xs sm:text-sm">
+              <div className="overflow-x-auto rounded-xl border border-border/70">
+                <table className="w-full table-fixed border-collapse text-left text-xs sm:text-sm">
                   <thead>
-                    <tr className="border-b border-border text-[11px] font-bold uppercase text-muted">
-                      <th className="py-2">Category</th>
-                      <th className="py-2 text-right">Limit</th>
-                      <th className="py-2 text-right">Spent</th>
-                      <th className="py-2 text-right">Remaining</th>
+                    <tr className="border-b border-border bg-surface-muted/70 text-[11px] font-bold uppercase tracking-wide text-muted">
+                      <th className="px-3 py-2.5">Category</th>
+                      <th className="w-[116px] px-3 py-2.5 text-right">Limit</th>
+                      <th className="w-[116px] px-3 py-2.5 text-right">Spent</th>
+                      <th className="w-[120px] px-3 py-2.5 text-right">Remaining</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/70">
                     {budgetsForMonth.map((b) => (
-                      <tr key={b.id}>
-                        <td className="py-2 font-semibold text-foreground">
+                      <tr key={b.id} className="hover:bg-surface-muted/35">
+                        <td className="px-3 py-2.5 font-semibold text-foreground break-words">
                           {b.categoryName}
                         </td>
-                        <td className="py-2 text-right tabular-nums">
+                        <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
                           {formatINR(b.limitAmount)}
                         </td>
-                        <td className="py-2 text-right tabular-nums">
+                        <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
                           {formatINR(b.spentAmount)}
                         </td>
-                        <td className="py-2 text-right font-bold tabular-nums">
+                        <td className="px-3 py-2.5 text-right font-bold tabular-nums whitespace-nowrap">
                           {formatINR(b.limitAmount - b.spentAmount)}
                         </td>
                       </tr>
@@ -574,35 +765,29 @@ export default function ReportsPage() {
                   No transactions in this date range.
                 </p>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-border text-[11px] font-bold uppercase text-muted">
-                        <th className="py-2">Date</th>
-                        <th className="py-2">Category</th>
-                        <th className="py-2">Description</th>
-                        <th className="py-2">Method</th>
-                        <th className="py-2 text-right">Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/70">
-                      {matchingTx.map((tx) => (
-                        <tr key={tx.id}>
-                          <td className="py-2 whitespace-nowrap text-muted">
-                            {tx.date}
-                          </td>
-                          <td className="py-2 font-semibold text-foreground">
-                            {tx.categoryName}
-                          </td>
-                          <td className="py-2 text-foreground">
-                            {tx.description || tx.categoryName}
-                          </td>
-                          <td className="py-2 text-muted">
-                            {tx.paymentMethod}
-                          </td>
-                          <td
+                <>
+                  {/* Mobile responsive card layout */}
+                  <div className="space-y-2.5 sm:hidden print:hidden">
+                    {matchingTx.map((tx) => (
+                      <div
+                        key={tx.id}
+                        className="rounded-xl border border-border/80 bg-surface-muted/45 p-3"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold text-foreground break-words">
+                              {tx.categoryName}
+                            </p>
+                            {tx.description &&
+                              tx.description !== tx.categoryName && (
+                                <p className="mt-0.5 text-xs leading-relaxed text-muted break-words">
+                                  {tx.description}
+                                </p>
+                              )}
+                          </div>
+                          <span
                             className={cn(
-                              "py-2 text-right font-bold tabular-nums whitespace-nowrap",
+                              "shrink-0 text-right text-xs font-extrabold tabular-nums whitespace-nowrap",
                               tx.type === "income"
                                 ? "text-emerald-600 dark:text-emerald-400"
                                 : tx.type === "savings"
@@ -611,12 +796,73 @@ export default function ReportsPage() {
                             )}
                           >
                             {formatSignedINR(tx.amount, tx.type)}
-                          </td>
+                          </span>
+                        </div>
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px] text-muted">
+                          <span className="tabular-nums">{tx.date}</span>
+                          <span className="rounded-full border border-border/80 bg-surface px-2 py-0.5 font-semibold text-foreground/80">
+                            {tx.paymentMethod}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Desktop & Print aligned fixed-column table */}
+                  <div className="hidden overflow-x-auto rounded-xl border border-border/70 sm:block print:block">
+                    <table className="w-full min-w-[660px] table-fixed border-collapse text-left text-xs">
+                      <colgroup>
+                        <col className="w-[108px]" />
+                        <col className="w-[152px]" />
+                        <col />
+                        <col className="w-[132px]" />
+                        <col className="w-[126px]" />
+                      </colgroup>
+                      <thead>
+                        <tr className="border-b border-border bg-surface-muted/70 text-[11px] font-bold uppercase tracking-wide text-muted">
+                          <th className="px-3.5 py-3">Date</th>
+                          <th className="px-3.5 py-3">Category</th>
+                          <th className="px-3.5 py-3">Description</th>
+                          <th className="px-3.5 py-3">Payment Method</th>
+                          <th className="px-3.5 py-3 text-right">Amount</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-border/70">
+                        {matchingTx.map((tx) => (
+                          <tr
+                            key={tx.id}
+                            className="transition-colors hover:bg-surface-muted/35"
+                          >
+                            <td className="px-3.5 py-3 align-top text-muted tabular-nums whitespace-nowrap">
+                              {tx.date}
+                            </td>
+                            <td className="px-3.5 py-3 align-top font-semibold text-foreground break-words">
+                              {tx.categoryName}
+                            </td>
+                            <td className="px-3.5 py-3 align-top leading-relaxed text-foreground break-words whitespace-normal">
+                              {tx.description || tx.categoryName}
+                            </td>
+                            <td className="px-3.5 py-3 align-top text-muted whitespace-nowrap">
+                              {tx.paymentMethod}
+                            </td>
+                            <td
+                              className={cn(
+                                "px-3.5 py-3 align-top text-right font-bold tabular-nums whitespace-nowrap",
+                                tx.type === "income"
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : tx.type === "savings"
+                                    ? "text-violet-600 dark:text-violet-400"
+                                    : "text-foreground"
+                              )}
+                            >
+                              {formatSignedINR(tx.amount, tx.type)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </section>
           )}
@@ -679,11 +925,11 @@ export default function ReportsPage() {
         </article>
       </div>
 
-      {/* Android PDF Save / Share Action Dialog */}
+      {/* Android Report Export Save / Share Action Dialog */}
       <Dialog.Root
-        open={androidPdfModalOpen}
+        open={androidExportModal !== null}
         onOpenChange={(open) => {
-          if (!pdfBusy) setAndroidPdfModalOpen(open);
+          if (!isBusy && !open) setAndroidExportModal(null);
         }}
       >
         <Dialog.Portal>
@@ -693,16 +939,23 @@ export default function ReportsPage() {
             <div className="flex items-start justify-between gap-2">
               <div>
                 <Dialog.Title className="text-base font-extrabold text-foreground">
-                  Export PDF Report
+                  Export{" "}
+                  {androidExportModal
+                    ? FORMAT_LABELS[androidExportModal]
+                    : "Report"}
                 </Dialog.Title>
                 <Dialog.Description className="mt-0.5 text-xs text-muted">
-                  Choose how you want to save or share this PDF on Android.
+                  Choose how you want to save or share this{" "}
+                  {androidExportModal
+                    ? FORMAT_LABELS[androidExportModal]
+                    : "file"}{" "}
+                  on Android.
                 </Dialog.Description>
               </div>
               <Dialog.Close asChild>
                 <button
                   type="button"
-                  disabled={pdfBusy}
+                  disabled={isBusy}
                   aria-label="Close"
                   className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-muted text-muted"
                 >
@@ -714,8 +967,8 @@ export default function ReportsPage() {
             <div className="mt-4 space-y-2.5">
               <button
                 type="button"
-                disabled={pdfBusy}
-                onClick={() => void runPdfExport("save")}
+                disabled={isBusy}
+                onClick={() => triggerAndroidAction("save")}
                 className="mev-btn flex w-full items-center gap-3 rounded-2xl border border-border bg-surface-muted p-3.5 text-left hover:border-accent/40 hover:bg-accent-soft disabled:opacity-60"
               >
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-white">
@@ -733,8 +986,8 @@ export default function ReportsPage() {
 
               <button
                 type="button"
-                disabled={pdfBusy}
-                onClick={() => void runPdfExport("share")}
+                disabled={isBusy}
+                onClick={() => triggerAndroidAction("share")}
                 className="mev-btn flex w-full items-center gap-3 rounded-2xl border border-border bg-surface-muted p-3.5 text-left hover:border-accent/40 hover:bg-accent-soft disabled:opacity-60"
               >
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500 text-white">
@@ -742,7 +995,10 @@ export default function ReportsPage() {
                 </span>
                 <div>
                   <p className="text-sm font-bold text-foreground">
-                    Share PDF
+                    Share{" "}
+                    {androidExportModal
+                      ? FORMAT_LABELS[androidExportModal]
+                      : "File"}
                   </p>
                   <p className="text-[11px] text-muted">
                     Send via WhatsApp, Email, Drive, or other apps
@@ -751,10 +1007,10 @@ export default function ReportsPage() {
               </button>
             </div>
 
-            {pdfBusy && (
+            {isBusy && (
               <div className="mt-4 flex items-center justify-center gap-2 text-xs font-semibold text-accent">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                <span>{pdfStatus || "Generating PDF..."}</span>
+                <span>{exportStatus || "Generating report..."}</span>
               </div>
             )}
           </Dialog.Content>

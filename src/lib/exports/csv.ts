@@ -5,6 +5,7 @@ import type {
   TransactionRecord,
 } from "@/types/finance";
 import type { CategoryBreakdownItem } from "@/lib/calculations/dashboard";
+import { downloadBlobInBrowser } from "@/lib/exports/native-download";
 
 function escapeCsvCell(value: string | number | null | undefined): string {
   const str = String(value ?? "");
@@ -122,12 +123,5 @@ export function buildReportCsv(options: CsvExportOptions): string {
 
 export function triggerCsvDownload(filename: string, csvContent: string) {
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.setAttribute("download", filename);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  downloadBlobInBrowser(blob, filename);
 }
