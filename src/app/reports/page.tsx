@@ -42,15 +42,11 @@ import {
   XLSX_MIME_TYPE,
 } from "@/lib/exports/excel";
 import {
-  collectNativeDownloadDiagnostics,
   dispatchFileToAndroid,
-  getAndroidAppVersion,
   isAndroidAppRuntime,
   isAndroidNativeFileSupported,
-  queryNativeDownloadDiagnosticsAsync,
   stringToBase64Utf8,
   subscribeToNativeBridgeReady,
-  type NativeDownloadDiagnostics,
   type NativeFileResultPayload,
 } from "@/lib/exports/native-download";
 import {
@@ -90,33 +86,19 @@ export default function ReportsPage() {
   const [exportBusy, setExportBusy] = useState<ExportFormat | null>(null);
   const [exportStatus, setExportStatus] = useState<string>("");
   const [bridgeState, setBridgeState] = useState<BridgeCheckState>("checking");
-  const [installedApkVersion, setInstalledApkVersion] = useState<string | null>(
-    null
-  );
-  const [diagnostics, setDiagnostics] =
-    useState<NativeDownloadDiagnostics | null>(null);
   const [apkUpdateDialogFormat, setApkUpdateDialogFormat] =
     useState<ExportFormat | null>(null);
 
   const evaluateNativeBridge = useCallback(
     (allowOutdatedResult: boolean): BridgeCheckState => {
-      const diag = collectNativeDownloadDiagnostics();
-      setDiagnostics(diag);
-
-      if (!diag.isAndroidRuntime) {
-        setInstalledApkVersion(null);
+      const inAndroid = isAndroidAppRuntime();
+      if (!inAndroid) {
         setBridgeState("web");
         return "web";
       }
 
-      if (diag.appVersion) setInstalledApkVersion(diag.appVersion);
-
-      if (diag.hasSaveFileWithPicker) {
+      if (isAndroidNativeFileSupported()) {
         setBridgeState("android-ready");
-        void queryNativeDownloadDiagnosticsAsync().then((enriched) => {
-          setDiagnostics(enriched);
-          if (enriched.appVersion) setInstalledApkVersion(enriched.appVersion);
-        });
         return "android-ready";
       }
 
@@ -498,8 +480,6 @@ export default function ReportsPage() {
     // Inside the Android app, always re-check live bridge support at click time.
     const inAndroidApp = isAndroidAppRuntime();
     const nativeSaveReady = isAndroidNativeFileSupported();
-    const liveVersion = getAndroidAppVersion();
-    if (liveVersion) setInstalledApkVersion(liveVersion);
 
     if (inAndroidApp && nativeSaveReady) {
       setBridgeState("android-ready");
@@ -511,8 +491,6 @@ export default function ReportsPage() {
 
     if (inAndroidApp && !nativeSaveReady) {
       // Never fall back to silent WebView blob downloads that claim fake success.
-      const diag = collectNativeDownloadDiagnostics();
-      setDiagnostics(diag);
       setBridgeState("android-outdated");
       setApkUpdateDialogFormat(formatType);
       return;
@@ -719,50 +697,15 @@ export default function ReportsPage() {
               )}
             </div>
           </div>
-          {bridgeState === "android-ready" && diagnostics && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2 text-[11px] text-foreground">
-              <span>
-                <strong>Android Save As ready</strong>
-                {installedApkVersion ? ` · App v${installedApkVersion}` : ""}
-                {diagnostics.activeTransport === "plugin"
-                  ? " · Plugin bridge"
-                  : " · JS bridge"}
-                {diagnostics.notificationsEnabled === false
-                  ? " · Notifications disabled"
-                  : diagnostics.notificationsEnabled === true
-                    ? " · Notifications enabled"
-                    : ""}
-              </span>
-            </div>
-          )}
           {bridgeState === "android-outdated" && (
             <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-foreground">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-              <div className="space-y-1 leading-relaxed">
-                <p>
-                  <strong>Update required for Android downloads:</strong> Please
-                  install the latest MyExpenseView APK (v1.2.0, build 3 or
-                  newer) to save PDF, CSV, and Excel reports directly to your
-                  chosen folder with system download notifications.
-                </p>
-                <p className="text-[11px] text-muted">
-                  App version:{" "}
-                  <strong className="text-foreground">
-                    {installedApkVersion ?? "Not exposed (older APK)"}
-                  </strong>{" "}
-                  · ReportDownload plugin:{" "}
-                  <strong className="text-foreground">
-                    {diagnostics?.hasReportDownloadPlugin ? "Ready" : "Missing"}
-                  </strong>{" "}
-                  · JS bridge:{" "}
-                  <strong className="text-foreground">
-                    {diagnostics?.hasJsBridge ? "Present" : "Missing"}
-                  </strong>
-                  {diagnostics?.hasLegacyPdfPicker
-                    ? " (legacy PDF-only)"
-                    : ""}
-                </p>
-              </div>
+              <p className="leading-relaxed">
+                <strong>Update required for Android downloads:</strong> Please
+                install the latest MyExpenseView APK to save PDF, CSV, and Excel
+                reports directly to your chosen folder with download
+                notifications.
+              </p>
             </div>
           )}
         </section>
@@ -1118,57 +1061,12 @@ export default function ReportsPage() {
                 </button>
               </Dialog.Close>
             </div>
-            <div className="mt-3 space-y-2.5 rounded-xl border border-border bg-surface-muted p-3 text-xs leading-relaxed text-foreground">
-              <p>
-                Please build and install the latest MyExpenseView APK (v1.2.0,
-                build 3 or newer) to choose a save folder, rename files, and
-                receive download completion notifications.
-              </p>
-              {diagnostics && (
-                <div className="rounded-lg border border-border/80 bg-surface p-2.5 text-[11px] font-mono leading-relaxed text-muted">
-                  <div>
-                    App version:{" "}
-                    <span className="font-semibold text-foreground">
-                      {installedApkVersion ?? "Not exposed (older APK)"}
-                    </span>
-                  </div>
-                  <div>
-                    Capacitor:{" "}
-                    <span className="font-semibold text-foreground">
-                      {diagnostics.capacitorPlatform ?? "none"}
-                      {diagnostics.isNativePlatform ? " (native)" : ""}
-                    </span>
-                  </div>
-                  <div>
-                    ReportDownload plugin:{" "}
-                    <span className="font-semibold text-foreground">
-                      {diagnostics.hasReportDownloadPlugin
-                        ? "Available"
-                        : "Missing"}
-                    </span>
-                  </div>
-                  <div>
-                    MyExpenseViewNative:{" "}
-                    <span className="font-semibold text-foreground">
-                      {diagnostics.hasJsBridge
-                        ? `Present (v${diagnostics.bridgeVersion ?? "legacy"}, saveAs=${diagnostics.hasSaveFileWithPicker ? "yes" : "no"}, legacyPdf=${diagnostics.hasLegacyPdfPicker ? "yes" : "no"})`
-                        : "Missing"}
-                    </span>
-                  </div>
-                  <div>
-                    System bars bridge:{" "}
-                    <span className="font-semibold text-foreground">
-                      {diagnostics.hasSetSystemBars ? "Available" : "Missing"}
-                    </span>
-                  </div>
-                </div>
-              )}
-              <p className="text-[11px] text-muted">
-                If you just rebuilt the APK, verify in Android{" "}
-                <strong>Settings → Apps → MyExpenseView</strong> that version
-                shows <strong>1.2.0</strong> (build 3).
-              </p>
-            </div>
+            <p className="mt-3 rounded-xl border border-border bg-surface-muted p-3 text-xs leading-relaxed text-foreground">
+              Please install the latest MyExpenseView APK to choose a save
+              folder, rename files, and receive download completion
+              notifications. In the meantime, you can also download reports from
+              the website in a browser.
+            </p>
             <div className="mt-4 flex justify-end">
               <Dialog.Close asChild>
                 <button
