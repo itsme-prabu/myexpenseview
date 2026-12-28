@@ -1,0 +1,87 @@
+"use client";
+
+import {
+  Bike,
+  Briefcase,
+  CarTaxiFront,
+  ChefHat,
+  CircleEllipsis,
+  Coffee,
+  Coins,
+  Compass,
+  Cookie,
+  Dumbbell,
+  Film,
+  Fuel,
+  Gift,
+  GraduationCap,
+  HeartPulse,
+  Home,
+  Laptop,
+  PiggyBank,
+  Plane,
+  Receipt,
+  Repeat,
+  RotateCcw,
+  ShoppingBag,
+  ShoppingBasket,
+  Smartphone,
+  Sofa,
+  Train,
+  TramFront,
+  Users,
+  Utensils,
+  Wallet,
+  Wifi,
+  Wrench,
+  Zap,
+  type LucideIcon,
+} from "lucide-react";
+
+const ICON_MAP: Record<string, LucideIcon> = {
+  utensils: Utensils,
+  "shopping-basket": ShoppingBasket,
+  cookie: Cookie,
+  coffee: Coffee,
+  "chef-hat": ChefHat,
+  bike: Bike,
+  compass: Compass,
+  fuel: Fuel,
+  train: Train,
+  "tram-front": TramFront,
+  "car-taxi-front": CarTaxiFront,
+  wrench: Wrench,
+  plane: Plane,
+  receipt: Receipt,
+  home: Home,
+  zap: Zap,
+  wifi: Wifi,
+  smartphone: Smartphone,
+  sofa: Sofa,
+  "shopping-bag": ShoppingBag,
+  "heart-pulse": HeartPulse,
+  dumbbell: Dumbbell,
+  "graduation-cap": GraduationCap,
+  film: Film,
+  repeat: Repeat,
+  gift: Gift,
+  users: Users,
+  "circle-ellipsis": CircleEllipsis,
+  wallet: Wallet,
+  laptop: Laptop,
+  "piggy-bank": PiggyBank,
+  briefcase: Briefcase,
+  "rotate-ccw": RotateCcw,
+  coins: Coins,
+};
+
+export function CategoryIcon({
+  name,
+  className,
+}: {
+  name: string;
+  className?: string;
+}) {
+  const Icon = ICON_MAP[name] ?? Receipt;
+  return <Icon className={className} />;
+}

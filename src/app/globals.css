@@ -1,0 +1,401 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-background: var(--bg-app);
+  --color-surface: var(--bg-card);
+  --color-surface-muted: var(--bg-card-muted);
+  --color-foreground: var(--text-primary);
+  --color-muted: var(--text-muted);
+  --color-border: var(--border-soft);
+  --color-sidebar: var(--bg-sidebar);
+  --color-sidebar-fg: var(--text-sidebar);
+  --color-sidebar-muted: var(--text-sidebar-muted);
+  --color-accent: var(--accent-primary);
+  --color-accent-soft: var(--accent-soft);
+  --color-cta: var(--cta-bg);
+  --color-cta-fg: var(--cta-fg);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
+/* =========================================================
+   SIX THEMES — Applied via data-theme on <html>
+   Default: lavender-blue
+   ========================================================= */
+
+:root,
+[data-theme="lavender-blue"] {
+  --bg-app: #eef1fb;
+  --bg-card: #ffffff;
+  --bg-card-muted: #f5f7fd;
+  --text-primary: #142254;
+  --text-muted: #5f6e94;
+  --border-soft: #e4e9f7;
+
+  --bg-sidebar: #132660;
+  --bg-sidebar-end: #0f1d4a;
+  --text-sidebar: #ffffff;
+  --text-sidebar-muted: #b5c3e8;
+  --sidebar-active-from: #6d7ef2;
+  --sidebar-active-to: #5061e4;
+  --sidebar-hover: rgba(255, 255, 255, 0.08);
+
+  --accent-primary: #5b6be8;
+  --accent-soft: #e8ebfd;
+  --accent-pill-bg: #dce2fb;
+  --accent-pill-text: #27377d;
+
+  --cta-bg: #f25f62;
+  --cta-bg-hover: #e14b4e;
+  --cta-fg: #ffffff;
+
+  --card-shadow: 0 10px 30px -12px rgba(24, 42, 102, 0.12), 0 2px 6px -2px rgba(24, 42, 102, 0.05);
+  --card-shadow-hover: 0 20px 44px -14px rgba(24, 42, 102, 0.24), 0 8px 18px -6px rgba(24, 42, 102, 0.1);
+}
+
+[data-theme="ocean-blue"] {
+  --bg-app: #ebf5fc;
+  --bg-card: #ffffff;
+  --bg-card-muted: #f2f9fd;
+  --text-primary: #0c2f4a;
+  --text-muted: #4b708b;
+  --border-soft: #d5e8f5;
+
+  --bg-sidebar: #0c3552;
+  --bg-sidebar-end: #08263b;
+  --text-sidebar: #ffffff;
+  --text-sidebar-muted: #b0d3ea;
+  --sidebar-active-from: #06b6d4;
+  --sidebar-active-to: #0284c7;
+  --sidebar-hover: rgba(255, 255, 255, 0.09);
+
+  --accent-primary: #0284c7;
+  --accent-soft: #dff2fc;
+  --accent-pill-bg: #cdeaf9;
+  --accent-pill-text: #075985;
+
+  --cta-bg: #0891b2;
+  --cta-bg-hover: #0e7490;
+  --cta-fg: #ffffff;
+
+  --card-shadow: 0 10px 30px -12px rgba(12, 53, 82, 0.12), 0 2px 6px -2px rgba(12, 53, 82, 0.05);
+  --card-shadow-hover: 0 20px 44px -14px rgba(12, 53, 82, 0.24), 0 8px 18px -6px rgba(12, 53, 82, 0.1);
+}
+
+[data-theme="mint-fresh"] {
+  --bg-app: #ebf7f3;
+  --bg-card: #ffffff;
+  --bg-card-muted: #f3fbf8;
+  --text-primary: #0f3831;
+  --text-muted: #4c776e;
+  --border-soft: #d0ebe2;
+
+  --bg-sidebar: #0f3f37;
+  --bg-sidebar-end: #092b25;
+  --text-sidebar: #ffffff;
+  --text-sidebar-muted: #b3dcd3;
+  --sidebar-active-from: #14b8a6;
+  --sidebar-active-to: #059669;
+  --sidebar-hover: rgba(255, 255, 255, 0.09);
+
+  --accent-primary: #0d9488;
+  --accent-soft: #d7f3ec;
+  --accent-pill-bg: #c6ece1;
+  --accent-pill-text: #0f5f54;
+
+  --cta-bg: #059669;
+  --cta-bg-hover: #047857;
+  --cta-fg: #ffffff;
+
+  --card-shadow: 0 10px 30px -12px rgba(15, 63, 55, 0.11), 0 2px 6px -2px rgba(15, 63, 55, 0.05);
+  --card-shadow-hover: 0 20px 44px -14px rgba(15, 63, 55, 0.22), 0 8px 18px -6px rgba(15, 63, 55, 0.1);
+}
+
+[data-theme="sunset"] {
+  --bg-app: #fdf2ea;
+  --bg-card: #ffffff;
+  --bg-card-muted: #fff7f1;
+  --text-primary: #462234;
+  --text-muted: #845966;
+  --border-soft: #f5ddd0;
+
+  --bg-sidebar: #4a2234;
+  --bg-sidebar-end: #341624;
+  --text-sidebar: #ffffff;
+  --text-sidebar-muted: #e9c4d1;
+  --sidebar-active-from: #f97316;
+  --sidebar-active-to: #ec4899;
+  --sidebar-hover: rgba(255, 255, 255, 0.09);
+
+  --accent-primary: #ea580c;
+  --accent-soft: #ffe8d8;
+  --accent-pill-bg: #ffdcc6;
+  --accent-pill-text: #9a3412;
+
+  --cta-bg: #f43f5e;
+  --cta-bg-hover: #e11d48;
+  --cta-fg: #ffffff;
+
+  --card-shadow: 0 10px 30px -12px rgba(120, 48, 32, 0.11), 0 2px 6px -2px rgba(120, 48, 32, 0.05);
+  --card-shadow-hover: 0 20px 44px -14px rgba(120, 48, 32, 0.22), 0 8px 18px -6px rgba(120, 48, 32, 0.1);
+}
+
+[data-theme="midnight"] {
+  --bg-app: #0f172a;
+  --bg-card: #18223a;
+  --bg-card-muted: #1e2a47;
+  --text-primary: #f1f5f9;
+  --text-muted: #94a3b8;
+  --border-soft: #293657;
+
+  --bg-sidebar: #0b1124;
+  --bg-sidebar-end: #070b18;
+  --text-sidebar: #f8fafc;
+  --text-sidebar-muted: #94a3b8;
+  --sidebar-active-from: #8b5cf6;
+  --sidebar-active-to: #4f46e5;
+  --sidebar-hover: rgba(255, 255, 255, 0.07);
+
+  --accent-primary: #8b5cf6;
+  --accent-soft: rgba(139, 92, 246, 0.18);
+  --accent-pill-bg: rgba(139, 92, 246, 0.24);
+  --accent-pill-text: #ddd6fe;
+
+  --cta-bg: #ec4899;
+  --cta-bg-hover: #db2777;
+  --cta-fg: #ffffff;
+
+  --card-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.55), 0 2px 8px -2px rgba(0, 0, 0, 0.35);
+  --card-shadow-hover: 0 24px 52px -14px rgba(0, 0, 0, 0.78), 0 8px 20px -4px rgba(0, 0, 0, 0.52);
+}
+
+[data-theme="rose-gold"] {
+  --bg-app: #faf1ee;
+  --bg-card: #fffdfb;
+  --bg-card-muted: #f7ece8;
+  --text-primary: #462a31;
+  --text-muted: #826269;
+  --border-soft: #ecdcd6;
+
+  --bg-sidebar: #4c2c33;
+  --bg-sidebar-end: #381e24;
+  --text-sidebar: #ffffff;
+  --text-sidebar-muted: #e3c8cf;
+  --sidebar-active-from: #df7388;
+  --sidebar-active-to: #c48a69;
+  --sidebar-hover: rgba(255, 255, 255, 0.09);
+
+  --accent-primary: #c95d75;
+  --accent-soft: #f7e1e6;
+  --accent-pill-bg: #f1d3da;
+  --accent-pill-text: #8b3448;
+
+  --cta-bg: #c95d75;
+  --cta-bg-hover: #b44b63;
+  --cta-fg: #ffffff;
+
+  --card-shadow: 0 10px 30px -12px rgba(76, 44, 51, 0.11), 0 2px 6px -2px rgba(76, 44, 51, 0.05);
+  --card-shadow-hover: 0 20px 44px -14px rgba(76, 44, 51, 0.22), 0 8px 18px -6px rgba(76, 44, 51, 0.1);
+}
+
+html,
+body {
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  overflow-x: hidden;
+  transition: background-color 220ms ease, color 220ms ease;
+}
+
+.mev-card {
+  position: relative;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-soft);
+  box-shadow: var(--card-shadow);
+  transition:
+    box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 220ms ease,
+    border-color 220ms ease;
+}
+
+.mev-card-interactive,
+.mev-card-chart,
+.mev-card-wide {
+  position: relative;
+  transform-origin: center center;
+}
+
+.mev-btn {
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    box-shadow 180ms ease,
+    opacity 180ms ease;
+}
+
+.mev-btn:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+.mev-pressable {
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.mev-pressable:active {
+  transform: scale(0.985);
+}
+
+.mev-sidebar {
+  background: linear-gradient(180deg, var(--bg-sidebar) 0%, var(--bg-sidebar-end) 100%);
+  color: var(--text-sidebar);
+}
+
+.mev-nav-active {
+  background: linear-gradient(90deg, var(--sidebar-active-from) 0%, var(--sidebar-active-to) 100%);
+  color: #ffffff;
+  box-shadow: 0 8px 20px -8px rgba(0, 0, 0, 0.35);
+}
+
+.mev-cta {
+  background-color: var(--cta-bg);
+  color: var(--cta-fg);
+  box-shadow: 0 8px 18px -6px rgba(0, 0, 0, 0.25);
+  transition:
+    background-color 180ms ease,
+    transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 190ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mev-cta:not(:disabled):active {
+  transform: translateY(0px) scale(0.97);
+  box-shadow: 0 5px 12px -5px rgba(0, 0, 0, 0.25);
+}
+
+/* Pointer-only hover animations so mobile touch stays smooth without sticky hover */
+@media (hover: hover) and (pointer: fine) {
+  .mev-card-interactive:hover,
+  .mev-card-chart:hover {
+    z-index: 20;
+    box-shadow: var(--card-shadow-hover);
+    border-color: color-mix(in srgb, var(--accent-primary) 28%, var(--border-soft));
+    transform: translateY(-2px) scale(1.05);
+  }
+
+  .mev-card-wide:hover {
+    z-index: 15;
+    box-shadow: var(--card-shadow-hover);
+    border-color: color-mix(in srgb, var(--accent-primary) 22%, var(--border-soft));
+    transform: translateY(-2px) scale(1.015);
+  }
+
+  .mev-cta:not(:disabled):hover {
+    background-color: var(--cta-bg-hover);
+    transform: translateY(-1px) scale(1.035);
+    box-shadow: 0 12px 24px -8px rgba(0, 0, 0, 0.32);
+  }
+
+  .mev-btn:not(:disabled):hover {
+    transform: translateY(-1px) scale(1.03);
+  }
+}
+
+/* Touch feedback on clickable interactive cards on mobile */
+@media (hover: none) and (pointer: coarse) {
+  button.mev-card-interactive:active,
+  a.mev-card-interactive:active {
+    transform: scale(0.985);
+    box-shadow: var(--card-shadow-hover);
+  }
+}
+
+/* Soft entrance animation — uses backwards fill so hover transforms are never overridden */
+@keyframes mev-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: mev-fade-up 340ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-up {
+    animation: none !important;
+  }
+
+  .mev-card,
+  .mev-card-interactive,
+  .mev-card-chart,
+  .mev-card-wide,
+  .mev-cta,
+  .mev-btn,
+  .mev-pressable {
+    transition-duration: 0.01ms !important;
+  }
+
+  .mev-card-interactive:hover,
+  .mev-card-chart:hover,
+  .mev-card-wide:hover,
+  .mev-cta:not(:disabled):hover,
+  .mev-cta:not(:disabled):active,
+  .mev-btn:not(:disabled):hover,
+  .mev-btn:not(:disabled):active,
+  .mev-pressable:active,
+  button.mev-card-interactive:active,
+  a.mev-card-interactive:active {
+    transform: none !important;
+  }
+}
+
+/* Clean custom scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-soft);
+  border-radius: 9999px;
+}
+
+/* Print / Save as PDF styling for Reports page */
+@media print {
+  aside,
+  header,
+  nav[aria-label="Mobile navigation"],
+  .no-print {
+    display: none !important;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+
+  main {
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .mev-card {
+    box-shadow: none !important;
+    border: 1px solid #d1d5db !important;
+    break-inside: avoid;
+  }
+}
