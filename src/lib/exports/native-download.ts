@@ -1,10 +1,17 @@
 export type NativeFileAction = "save" | "share";
 
+export type NotificationStatus =
+  | "shown"
+  | "denied"
+  | "disabled"
+  | "not_required";
+
 export interface NativeFileResultPayload {
   status: "saved" | "shared" | "cancelled" | "error";
   message: string;
   filename: string;
   notified?: boolean;
+  notificationStatus?: NotificationStatus;
 }
 
 interface NativeDownloadBridge {
@@ -22,6 +29,11 @@ interface NativeDownloadBridge {
   sharePdf?: (base64Data: string, filename: string) => void;
 }
 
+interface CapacitorLike {
+  isNativePlatform?: () => boolean;
+  getPlatform?: () => string;
+}
+
 function getNativeBridge(): NativeDownloadBridge | null {
   if (typeof window === "undefined") return null;
   const win = window as Window & {
@@ -30,28 +42,37 @@ function getNativeBridge(): NativeDownloadBridge | null {
   return win.MyExpenseViewNative ?? null;
 }
 
-export function isAndroidNativeFileSupported(mimeType?: string): boolean {
-  const bridge = getNativeBridge();
-  if (!bridge) return false;
-  if (typeof bridge.saveFileWithPicker === "function") return true;
-  // Backward compatibility with existing APKs that only expose PDF methods
+/**
+ * Detects whether the page is running inside the MyExpenseView Android app
+ * (including older APKs that do not yet expose saveFileWithPicker).
+ */
+export function isAndroidAppRuntime(): boolean {
+  if (typeof window === "undefined") return false;
+  if (getNativeBridge() !== null) return true;
+  const win = window as Window & { Capacitor?: CapacitorLike };
   if (
-    mimeType === "application/pdf" &&
-    typeof bridge.savePdfWithPicker === "function"
+    typeof win.Capacitor?.isNativePlatform === "function" &&
+    win.Capacitor.isNativePlatform() &&
+    typeof win.Capacitor.getPlatform === "function" &&
+    win.Capacitor.getPlatform() === "android"
   ) {
     return true;
   }
   return false;
 }
 
-export function isAndroidNativeShareSupported(mimeType?: string): boolean {
+/**
+ * Returns true only when the installed Android APK supports native Save As
+ * saving for PDF, CSV, and Excel via ACTION_CREATE_DOCUMENT.
+ */
+export function isAndroidNativeFileSupported(): boolean {
   const bridge = getNativeBridge();
-  if (!bridge) return false;
-  if (typeof bridge.shareFile === "function") return true;
-  if (mimeType === "application/pdf" && typeof bridge.sharePdf === "function") {
-    return true;
-  }
-  return false;
+  return typeof bridge?.saveFileWithPicker === "function";
+}
+
+export function isAndroidNativeShareSupported(): boolean {
+  const bridge = getNativeBridge();
+  return typeof bridge?.shareFile === "function";
 }
 
 export function bytesToBase64(input: ArrayBuffer | Uint8Array): string {
@@ -92,8 +113,33 @@ export function dispatchFileToAndroid(
   if (!bridge) {
     return Promise.resolve({
       status: "error",
-      message: "Android native bridge is unavailable.",
+      message:
+        "Please update the MyExpenseView Android app to save files directly to device storage.",
       filename,
+      notified: false,
+      notificationStatus: "not_required",
+    });
+  }
+
+  if (mode === "save" && typeof bridge.saveFileWithPicker !== "function") {
+    return Promise.resolve({
+      status: "error",
+      message:
+        "Your installed Android app version does not support native Save As downloads. Please update to the latest APK.",
+      filename,
+      notified: false,
+      notificationStatus: "not_required",
+    });
+  }
+
+  if (mode === "share" && typeof bridge.shareFile !== "function") {
+    return Promise.resolve({
+      status: "error",
+      message:
+        "Your installed Android app version does not support native file sharing. Please update to the latest APK.",
+      filename,
+      notified: false,
+      notificationStatus: "not_required",
     });
   }
 
@@ -103,24 +149,32 @@ export function dispatchFileToAndroid(
       __mevPdfResult?: (payload: NativeFileResultPayload) => void;
     };
 
+    let settled = false;
     const cleanup = () => {
       win.__mevFileResult = undefined;
       win.__mevPdfResult = undefined;
     };
 
+    // Never fabricate a success response if the native callback does not fire.
     const timeout = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
       cleanup();
       resolve({
-        status: mode === "share" ? "shared" : "saved",
+        status: "error",
         message:
-          mode === "share"
-            ? "Share sheet opened."
-            : "File save flow started.",
+          mode === "save"
+            ? "Save confirmation was not received from Android. Please check the selected folder and try again."
+            : "Could not confirm that the share sheet opened. Please try again.",
         filename,
+        notified: false,
+        notificationStatus: "not_required",
       });
-    }, 90_000);
+    }, 180_000);
 
     const handleResult = (payload: NativeFileResultPayload) => {
+      if (settled) return;
+      settled = true;
       window.clearTimeout(timeout);
       cleanup();
       resolve(payload);
@@ -131,43 +185,13 @@ export function dispatchFileToAndroid(
 
     try {
       if (mode === "save") {
-        if (typeof bridge.saveFileWithPicker === "function") {
-          bridge.saveFileWithPicker(base64, filename, mimeType);
-        } else if (
-          mimeType === "application/pdf" &&
-          typeof bridge.savePdfWithPicker === "function"
-        ) {
-          bridge.savePdfWithPicker(base64, filename);
-        } else {
-          window.clearTimeout(timeout);
-          cleanup();
-          resolve({
-            status: "error",
-            message:
-              "Please update the Android app to save this file type natively.",
-            filename,
-          });
-        }
+        bridge.saveFileWithPicker!(base64, filename, mimeType);
       } else {
-        if (typeof bridge.shareFile === "function") {
-          bridge.shareFile(base64, filename, mimeType);
-        } else if (
-          mimeType === "application/pdf" &&
-          typeof bridge.sharePdf === "function"
-        ) {
-          bridge.sharePdf(base64, filename);
-        } else {
-          window.clearTimeout(timeout);
-          cleanup();
-          resolve({
-            status: "error",
-            message:
-              "Please update the Android app to share this file type natively.",
-            filename,
-          });
-        }
+        bridge.shareFile!(base64, filename, mimeType);
       }
     } catch (err) {
+      if (settled) return;
+      settled = true;
       window.clearTimeout(timeout);
       cleanup();
       resolve({
@@ -175,8 +199,10 @@ export function dispatchFileToAndroid(
         message:
           err instanceof Error
             ? err.message
-            : "Failed to launch file export action.",
+            : "Failed to open Android file picker.",
         filename,
+        notified: false,
+        notificationStatus: "not_required",
       });
     }
   });

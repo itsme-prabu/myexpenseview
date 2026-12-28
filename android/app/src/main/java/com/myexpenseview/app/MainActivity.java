@@ -9,10 +9,12 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.view.View;
 import android.view.Window;
@@ -60,6 +62,7 @@ public class MainActivity extends BridgeActivity {
     private byte[] pendingFileBytes = null;
     private String pendingFileName = null;
     private String pendingFileMimeType = null;
+    private boolean savePickerInFlight = false;
     private ActivityResultLauncher<Intent> createFileLauncher;
 
     // Pending download notification waiting for Android 13+ POST_NOTIFICATIONS permission grant.
@@ -81,8 +84,29 @@ public class MainActivity extends BridgeActivity {
                 pendingNotifFilename = null;
                 pendingNotifMimeType = null;
 
-                if (isGranted && uri != null && filename != null) {
-                    showDownloadNotification(uri, filename, mimeType);
+                if (uri == null || filename == null) return;
+
+                String formatLabel = getFormatLabel(filename, mimeType);
+                if (isGranted) {
+                    boolean posted = showDownloadNotification(uri, filename, mimeType);
+                    notifyFileResult(
+                        "saved",
+                        posted
+                            ? formatLabel + " saved successfully."
+                            : formatLabel + " saved, but notifications are disabled.",
+                        filename,
+                        posted,
+                        posted ? "shown" : "disabled"
+                    );
+                } else {
+                    // File is already written and closed — report success with denied notification status.
+                    notifyFileResult(
+                        "saved",
+                        formatLabel + " saved. Notifications are disabled.",
+                        filename,
+                        false,
+                        "denied"
+                    );
                 }
             }
         );
@@ -92,50 +116,73 @@ public class MainActivity extends BridgeActivity {
             new ActivityResultContracts.StartActivityForResult(),
             result -> {
                 byte[] data = pendingFileBytes;
-                String filename = pendingFileName != null ? pendingFileName : "report.pdf";
+                String requestedFilename = pendingFileName != null ? pendingFileName : "report.pdf";
                 String mimeType = pendingFileMimeType != null ? pendingFileMimeType : "application/pdf";
                 pendingFileBytes = null;
                 pendingFileName = null;
                 pendingFileMimeType = null;
+                savePickerInFlight = false;
 
                 if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
-                    notifyFileResult("cancelled", "Save cancelled.", filename, false);
+                    notifyFileResult("cancelled", "Save cancelled.", requestedFilename, false, "not_required");
                     return;
                 }
 
                 if (data == null || data.length == 0) {
-                    notifyFileResult("error", "File data was empty. Please try again.", filename, false);
+                    notifyFileResult("error", "File data was empty. Please try again.", requestedFilename, false, "not_required");
                     return;
                 }
 
                 Uri targetUri = result.getData().getData();
                 new Thread(() -> {
-                    try (OutputStream out = getContentResolver().openOutputStream(targetUri)) {
+                    String savedFilename = queryDisplayName(targetUri, requestedFilename);
+                    OutputStream out = null;
+                    boolean closedCleanly = false;
+                    try {
+                        // Use "wt" to truncate/overwrite cleanly if the user picked an existing file.
+                        try {
+                            out = getContentResolver().openOutputStream(targetUri, "wt");
+                        } catch (Exception modeEx) {
+                            out = getContentResolver().openOutputStream(targetUri);
+                        }
                         if (out == null) {
-                            notifyFileResult("error", "Could not open the selected file destination.", filename, false);
+                            notifyFileResult("error", "Could not open the selected file destination.", savedFilename, false, "not_required");
                             return;
                         }
                         out.write(data);
                         out.flush();
-
-                        // Best-effort persistable read grant so tapping the notification later can open the file.
-                        try {
-                            getContentResolver().takePersistableUriPermission(
-                                targetUri,
-                                Intent.FLAG_GRANT_READ_URI_PERMISSION
-                            );
-                        } catch (Exception ignored) {
-                            // Some SAF providers do not support persistable grants; ignore safely.
-                        }
-
-                        runOnUiThread(() -> {
-                            boolean notified = dispatchDownloadNotification(targetUri, filename, mimeType);
-                            notifyFileResult("saved", getFormatLabel(filename, mimeType) + " saved successfully.", filename, notified);
-                        });
+                        out.close();
+                        out = null;
+                        closedCleanly = true;
                     } catch (Exception ex) {
+                        if (out != null) {
+                            try {
+                                out.close();
+                            } catch (Exception ignored) {
+                                // ignore close failure while reporting primary write error
+                            }
+                        }
                         String msg = ex.getMessage() != null ? ex.getMessage() : "Failed to save file.";
-                        notifyFileResult("error", msg, filename, false);
+                        notifyFileResult("error", msg, savedFilename, false, "not_required");
+                        return;
                     }
+
+                    if (!closedCleanly) {
+                        notifyFileResult("error", "Could not finish writing the file.", savedFilename, false, "not_required");
+                        return;
+                    }
+
+                    // Best-effort persistable read grant so tapping the notification later can open the file.
+                    try {
+                        getContentResolver().takePersistableUriPermission(
+                            targetUri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        );
+                    } catch (Exception ignored) {
+                        // Some SAF providers do not support persistable grants; ignore safely.
+                    }
+
+                    runOnUiThread(() -> handlePostSaveNotificationAndCallback(targetUri, savedFilename, mimeType));
                 }).start();
             }
         );
@@ -220,7 +267,38 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private boolean dispatchDownloadNotification(Uri targetUri, String filename, String mimeType) {
+    private String queryDisplayName(Uri uri, String fallback) {
+        Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(
+                uri,
+                new String[]{OpenableColumns.DISPLAY_NAME},
+                null,
+                null,
+                null
+            );
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    String name = cursor.getString(idx);
+                    if (name != null && !name.trim().isEmpty()) {
+                        return name.trim();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // Fall back to requested filename if provider does not expose DISPLAY_NAME.
+        } finally {
+            if (cursor != null) {
+                cursor.close();
+            }
+        }
+        return fallback;
+    }
+
+    private void handlePostSaveNotificationAndCallback(Uri targetUri, String filename, String mimeType) {
+        String formatLabel = getFormatLabel(filename, mimeType);
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             int permission = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS);
             if (permission != PackageManager.PERMISSION_GRANTED) {
@@ -229,15 +307,45 @@ public class MainActivity extends BridgeActivity {
                 pendingNotifMimeType = mimeType;
                 try {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
+                    return;
                 } catch (Exception ignored) {
                     pendingNotifUri = null;
                     pendingNotifFilename = null;
                     pendingNotifMimeType = null;
+                    notifyFileResult(
+                        "saved",
+                        formatLabel + " saved. Notifications are disabled.",
+                        filename,
+                        false,
+                        "denied"
+                    );
+                    return;
                 }
-                return false;
             }
         }
-        return showDownloadNotification(targetUri, filename, mimeType);
+
+        boolean notificationsEnabled = NotificationManagerCompat.from(this).areNotificationsEnabled();
+        if (!notificationsEnabled) {
+            notifyFileResult(
+                "saved",
+                formatLabel + " saved. Notifications are disabled.",
+                filename,
+                false,
+                "disabled"
+            );
+            return;
+        }
+
+        boolean posted = showDownloadNotification(targetUri, filename, mimeType);
+        notifyFileResult(
+            "saved",
+            posted
+                ? formatLabel + " saved successfully."
+                : formatLabel + " saved, but notifications could not be shown.",
+            filename,
+            posted,
+            posted ? "shown" : "disabled"
+        );
     }
 
     private boolean showDownloadNotification(Uri targetUri, String filename, String mimeType) {
@@ -291,7 +399,13 @@ public class MainActivity extends BridgeActivity {
         return "Report";
     }
 
-    private void notifyFileResult(String status, String message, String filename, boolean notified) {
+    private void notifyFileResult(
+        String status,
+        String message,
+        String filename,
+        boolean notified,
+        String notificationStatus
+    ) {
         runOnUiThread(() -> {
             if (this.bridge == null || this.bridge.getWebView() == null) return;
             try {
@@ -300,6 +414,7 @@ public class MainActivity extends BridgeActivity {
                 payload.put("message", message);
                 payload.put("filename", filename);
                 payload.put("notified", notified);
+                payload.put("notificationStatus", notificationStatus);
                 String json = payload.toString();
                 String js = "(function(p){if(window.__mevFileResult){window.__mevFileResult(p);}else if(window.__mevPdfResult){window.__mevPdfResult(p);}})(" + json + ");";
                 this.bridge.getWebView().evaluateJavascript(js, null);
@@ -471,8 +586,12 @@ public class MainActivity extends BridgeActivity {
                     ? rawMimeType.trim()
                     : "application/octet-stream";
                 String filename = sanitizeReportFilename(rawFilename, mimeType);
+                if (savePickerInFlight) {
+                    notifyFileResult("error", "A file save dialog is already open.", filename, false, "not_required");
+                    return;
+                }
                 if (base64Data == null || base64Data.isEmpty()) {
-                    notifyFileResult("error", "File content was empty.", filename, false);
+                    notifyFileResult("error", "File content was empty.", filename, false, "not_required");
                     return;
                 }
                 try {
@@ -482,6 +601,7 @@ public class MainActivity extends BridgeActivity {
                     pendingFileBytes = Base64.decode(pureBase64, Base64.DEFAULT);
                     pendingFileName = filename;
                     pendingFileMimeType = mimeType;
+                    savePickerInFlight = true;
 
                     Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                     intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -492,8 +612,9 @@ public class MainActivity extends BridgeActivity {
                     pendingFileBytes = null;
                     pendingFileName = null;
                     pendingFileMimeType = null;
+                    savePickerInFlight = false;
                     String msg = ex.getMessage() != null ? ex.getMessage() : "Unable to open file picker.";
-                    notifyFileResult("error", msg, filename, false);
+                    notifyFileResult("error", msg, filename, false, "not_required");
                 }
             });
         }
@@ -507,7 +628,7 @@ public class MainActivity extends BridgeActivity {
                     : "application/octet-stream";
                 String filename = sanitizeReportFilename(rawFilename, mimeType);
                 if (base64Data == null || base64Data.isEmpty()) {
-                    notifyFileResult("error", "File content was empty.", filename, false);
+                    notifyFileResult("error", "File content was empty.", filename, false, "not_required");
                     return;
                 }
                 new Thread(() -> {
@@ -547,15 +668,15 @@ public class MainActivity extends BridgeActivity {
                                 );
                                 chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                                 startActivity(chooser);
-                                notifyFileResult("shared", "Opening share sheet...", filename, false);
+                                notifyFileResult("shared", "Opening share sheet...", filename, false, "not_required");
                             } catch (Exception ex) {
                                 String msg = ex.getMessage() != null ? ex.getMessage() : "Unable to share file.";
-                                notifyFileResult("error", msg, filename, false);
+                                notifyFileResult("error", msg, filename, false, "not_required");
                             }
                         });
                     } catch (Exception ex) {
                         String msg = ex.getMessage() != null ? ex.getMessage() : "Failed to prepare file for sharing.";
-                        notifyFileResult("error", msg, filename, false);
+                        notifyFileResult("error", msg, filename, false, "not_required");
                     }
                 }).start();
             });

@@ -581,7 +581,7 @@ export async function generateReportPdf(
 }
 
 export function isAndroidNativePdfSupported(): boolean {
-  return isAndroidNativeFileSupported("application/pdf");
+  return isAndroidNativeFileSupported();
 }
 
 export function downloadPdfInBrowser(blob: Blob, filename: string): void {

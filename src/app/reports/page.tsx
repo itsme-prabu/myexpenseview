@@ -11,14 +11,13 @@ import {
 } from "date-fns";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
+  AlertTriangle,
   Download,
   FileDown,
   FileSpreadsheet,
   FileText,
-  FolderDown,
   Loader2,
   Printer,
-  Share2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -43,14 +42,15 @@ import {
 } from "@/lib/exports/excel";
 import {
   dispatchFileToAndroid,
+  isAndroidAppRuntime,
   isAndroidNativeFileSupported,
   stringToBase64Utf8,
+  type NativeFileResultPayload,
 } from "@/lib/exports/native-download";
 import {
   dispatchPdfToAndroid,
   downloadPdfInBrowser,
   generateReportPdf,
-  isAndroidNativePdfSupported,
 } from "@/lib/exports/pdf";
 import { formatINR, formatSignedINR } from "@/lib/formatting/currency";
 import { cn } from "@/lib/utils";
@@ -77,15 +77,15 @@ export default function ReportsPage() {
   const [generatedDateLabel, setGeneratedDateLabel] = useState("");
   const [exportBusy, setExportBusy] = useState<ExportFormat | null>(null);
   const [exportStatus, setExportStatus] = useState<string>("");
-  const [isAndroidPdf, setIsAndroidPdf] = useState(false);
-  const [isAndroidGenericFile, setIsAndroidGenericFile] = useState(false);
-  const [androidExportModal, setAndroidExportModal] =
+  const [isAndroidApp, setIsAndroidApp] = useState(false);
+  const [hasNativeFileSave, setHasNativeFileSave] = useState(false);
+  const [apkUpdateDialogFormat, setApkUpdateDialogFormat] =
     useState<ExportFormat | null>(null);
 
   useEffect(() => {
     setGeneratedDateLabel(format(new Date(), "MMM dd, yyyy"));
-    setIsAndroidPdf(isAndroidNativePdfSupported());
-    setIsAndroidGenericFile(isAndroidNativeFileSupported());
+    setIsAndroidApp(isAndroidAppRuntime());
+    setHasNativeFileSave(isAndroidNativeFileSupported());
   }, []);
 
   const [includeSummary, setIncludeSummary] = useState(true);
@@ -176,7 +176,39 @@ export default function ReportsPage() {
     return { csv, filename };
   };
 
-  const runCsvExport = async (mode: "browser" | "save" | "share") => {
+  const handleNativeSaveOutcome = (
+    formatLabel: string,
+    outcome: NativeFileResultPayload
+  ) => {
+    if (outcome.status === "saved") {
+      if (
+        outcome.notificationStatus === "denied" ||
+        outcome.notificationStatus === "disabled"
+      ) {
+        toast.warning(
+          `${formatLabel} saved as ${outcome.filename}. Notifications are disabled — enable notifications in Android settings for download alerts.`,
+          { duration: 7000 }
+        );
+      } else {
+        toast.success(`${formatLabel} saved as ${outcome.filename}`);
+      }
+      return;
+    }
+
+    if (outcome.status === "cancelled") {
+      toast.message(`${formatLabel} save cancelled.`);
+      return;
+    }
+
+    if (outcome.status === "shared") {
+      toast.success("Share sheet opened.");
+      return;
+    }
+
+    toast.error(outcome.message || `Could not save ${formatLabel}.`);
+  };
+
+  const runCsvExport = async (mode: "browser" | "save") => {
     if (isBusy) return;
     const rangeErr = validateDateRange(fromDate, toDate);
     if (rangeErr) {
@@ -196,25 +228,14 @@ export default function ReportsPage() {
         triggerCsvDownload(filename, csv);
         toast.success(`CSV downloaded: ${filename}`);
       } else {
-        setAndroidExportModal(null);
-        setExportStatus(
-          mode === "save" ? "Opening file picker..." : "Opening share sheet..."
-        );
+        setExportStatus("Opening Save As picker...");
         const outcome = await dispatchFileToAndroid(
-          mode,
+          "save",
           stringToBase64Utf8(csv),
           filename,
           CSV_MIME_TYPE
         );
-        if (outcome.status === "saved") {
-          toast.success(`CSV saved: ${outcome.filename}`);
-        } else if (outcome.status === "shared") {
-          toast.success("Share sheet opened.");
-        } else if (outcome.status === "cancelled") {
-          toast.message("CSV save cancelled.");
-        } else {
-          toast.error(outcome.message || "Could not export CSV.");
-        }
+        handleNativeSaveOutcome("CSV", outcome);
       }
     } catch (err) {
       toast.error(
@@ -228,7 +249,7 @@ export default function ReportsPage() {
     }
   };
 
-  const runExcelExport = async (mode: "browser" | "save" | "share") => {
+  const runExcelExport = async (mode: "browser" | "save") => {
     if (isBusy) return;
     const rangeErr = validateDateRange(fromDate, toDate);
     if (rangeErr) {
@@ -274,25 +295,14 @@ export default function ReportsPage() {
           `Excel downloaded (${result.sheetCount} ${result.sheetCount === 1 ? "sheet" : "sheets"})`
         );
       } else {
-        setAndroidExportModal(null);
-        setExportStatus(
-          mode === "save" ? "Opening file picker..." : "Opening share sheet..."
-        );
+        setExportStatus("Opening Save As picker...");
         const outcome = await dispatchFileToAndroid(
-          mode,
+          "save",
           result.base64,
           result.filename,
           XLSX_MIME_TYPE
         );
-        if (outcome.status === "saved") {
-          toast.success(`Excel saved: ${outcome.filename}`);
-        } else if (outcome.status === "shared") {
-          toast.success("Share sheet opened.");
-        } else if (outcome.status === "cancelled") {
-          toast.message("Excel save cancelled.");
-        } else {
-          toast.error(outcome.message || "Could not export Excel file.");
-        }
+        handleNativeSaveOutcome("Excel", outcome);
       }
     } catch (err) {
       toast.error(
@@ -306,7 +316,7 @@ export default function ReportsPage() {
     }
   };
 
-  const runPdfExport = async (mode: "browser" | "save" | "share") => {
+  const runPdfExport = async (mode: "browser" | "save") => {
     if (isBusy) return;
     const rangeErr = validateDateRange(fromDate, toDate);
     if (rangeErr) {
@@ -356,24 +366,13 @@ export default function ReportsPage() {
           `PDF downloaded (${result.pageCount} ${result.pageCount === 1 ? "page" : "pages"})`
         );
       } else {
-        setAndroidExportModal(null);
-        setExportStatus(
-          mode === "save" ? "Opening file picker..." : "Opening share sheet..."
-        );
+        setExportStatus("Opening Save As picker...");
         const outcome = await dispatchPdfToAndroid(
-          mode,
+          "save",
           result.base64,
           result.filename
         );
-        if (outcome.status === "saved") {
-          toast.success(`PDF saved: ${outcome.filename}`);
-        } else if (outcome.status === "shared") {
-          toast.success("Share sheet opened.");
-        } else if (outcome.status === "cancelled") {
-          toast.message("PDF save cancelled.");
-        } else {
-          toast.error(outcome.message || "Could not export PDF.");
-        }
+        handleNativeSaveOutcome("PDF", outcome);
       }
     } catch (err) {
       toast.error(
@@ -400,21 +399,20 @@ export default function ReportsPage() {
       return;
     }
 
-    const useAndroidModal =
-      formatType === "pdf" ? isAndroidPdf : isAndroidGenericFile;
-    if (useAndroidModal) {
-      setAndroidExportModal(formatType);
+    // Inside the Android app, always re-check live bridge support at click time.
+    const inAndroidApp = isAndroidAppRuntime();
+    const nativeSaveReady = isAndroidNativeFileSupported();
+
+    if (inAndroidApp && !nativeSaveReady) {
+      // Never fall back to silent WebView blob downloads that claim fake success.
+      setApkUpdateDialogFormat(formatType);
       return;
     }
-    if (formatType === "csv") void runCsvExport("browser");
-    else if (formatType === "xlsx") void runExcelExport("browser");
-    else void runPdfExport("browser");
-  };
 
-  const triggerAndroidAction = (mode: "save" | "share") => {
-    if (!androidExportModal) return;
-    if (androidExportModal === "csv") void runCsvExport(mode);
-    else if (androidExportModal === "xlsx") void runExcelExport(mode);
+    const mode: "browser" | "save" =
+      inAndroidApp && nativeSaveReady ? "save" : "browser";
+    if (formatType === "csv") void runCsvExport(mode);
+    else if (formatType === "xlsx") void runExcelExport(mode);
     else void runPdfExport(mode);
   };
 
@@ -600,7 +598,7 @@ export default function ReportsPage() {
                     : "Download PDF"}
                 </span>
               </button>
-              {!isAndroidPdf && (
+              {!isAndroidApp && (
                 <button
                   type="button"
                   onClick={() => window.print()}
@@ -613,6 +611,17 @@ export default function ReportsPage() {
               )}
             </div>
           </div>
+          {isAndroidApp && !hasNativeFileSave && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-foreground">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <p className="leading-relaxed">
+                <strong>Update required for Android downloads:</strong> Please
+                install the latest MyExpenseView APK to save PDF, CSV, and Excel
+                reports directly to your chosen folder with system download
+                notifications.
+              </p>
+            </div>
+          )}
         </section>
 
         {/* Printable Report Preview */}
@@ -925,11 +934,11 @@ export default function ReportsPage() {
         </article>
       </div>
 
-      {/* Android Report Export Save / Share Action Dialog */}
+      {/* Older Android APK Update Required Dialog */}
       <Dialog.Root
-        open={androidExportModal !== null}
+        open={apkUpdateDialogFormat !== null}
         onOpenChange={(open) => {
-          if (!isBusy && !open) setAndroidExportModal(null);
+          if (!open) setApkUpdateDialogFormat(null);
         }}
       >
         <Dialog.Portal>
@@ -937,82 +946,51 @@ export default function ReportsPage() {
           <Dialog.Content className="fixed inset-x-0 bottom-0 z-50 rounded-t-3xl border border-border bg-surface p-5 pb-[calc(1.25rem+var(--mev-safe-bottom))] shadow-2xl sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:w-full sm:max-w-sm sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:p-6">
             <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-border sm:hidden" />
             <div className="flex items-start justify-between gap-2">
-              <div>
-                <Dialog.Title className="text-base font-extrabold text-foreground">
-                  Export{" "}
-                  {androidExportModal
-                    ? FORMAT_LABELS[androidExportModal]
-                    : "Report"}
-                </Dialog.Title>
-                <Dialog.Description className="mt-0.5 text-xs text-muted">
-                  Choose how you want to save or share this{" "}
-                  {androidExportModal
-                    ? FORMAT_LABELS[androidExportModal]
-                    : "file"}{" "}
-                  on Android.
-                </Dialog.Description>
+              <div className="flex items-start gap-2.5">
+                <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                  <AlertTriangle className="h-5 w-5" />
+                </span>
+                <div>
+                  <Dialog.Title className="text-base font-extrabold text-foreground">
+                    APK Update Required
+                  </Dialog.Title>
+                  <Dialog.Description className="mt-1 text-xs leading-relaxed text-muted">
+                    This installed version of the MyExpenseView Android app does
+                    not support saving{" "}
+                    {apkUpdateDialogFormat
+                      ? FORMAT_LABELS[apkUpdateDialogFormat]
+                      : "report"}{" "}
+                    files directly to device storage with the Save As picker and
+                    download notifications.
+                  </Dialog.Description>
+                </div>
               </div>
               <Dialog.Close asChild>
                 <button
                   type="button"
-                  disabled={isBusy}
                   aria-label="Close"
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-muted text-muted"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface-muted text-muted"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </Dialog.Close>
             </div>
-
-            <div className="mt-4 space-y-2.5">
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => triggerAndroidAction("save")}
-                className="mev-btn flex w-full items-center gap-3 rounded-2xl border border-border bg-surface-muted p-3.5 text-left hover:border-accent/40 hover:bg-accent-soft disabled:opacity-60"
-              >
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-white">
-                  <FolderDown className="h-5 w-5" />
-                </span>
-                <div>
-                  <p className="text-sm font-bold text-foreground">
-                    Save to Device
-                  </p>
-                  <p className="text-[11px] text-muted">
-                    Choose a folder with the Android system file picker
-                  </p>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => triggerAndroidAction("share")}
-                className="mev-btn flex w-full items-center gap-3 rounded-2xl border border-border bg-surface-muted p-3.5 text-left hover:border-accent/40 hover:bg-accent-soft disabled:opacity-60"
-              >
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500 text-white">
-                  <Share2 className="h-5 w-5" />
-                </span>
-                <div>
-                  <p className="text-sm font-bold text-foreground">
-                    Share{" "}
-                    {androidExportModal
-                      ? FORMAT_LABELS[androidExportModal]
-                      : "File"}
-                  </p>
-                  <p className="text-[11px] text-muted">
-                    Send via WhatsApp, Email, Drive, or other apps
-                  </p>
-                </div>
-              </button>
+            <p className="mt-3 rounded-xl border border-border bg-surface-muted p-3 text-xs leading-relaxed text-foreground">
+              Please build and install the latest MyExpenseView APK to choose a
+              save folder, rename files, and receive download completion
+              notifications. In the meantime, you can also download reports from
+              the website in a browser.
+            </p>
+            <div className="mt-4 flex justify-end">
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  className="mev-cta h-10 rounded-full px-5 text-xs font-bold"
+                >
+                  Got it
+                </button>
+              </Dialog.Close>
             </div>
-
-            {isBusy && (
-              <div className="mt-4 flex items-center justify-center gap-2 text-xs font-semibold text-accent">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>{exportStatus || "Generating report..."}</span>
-              </div>
-            )}
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
