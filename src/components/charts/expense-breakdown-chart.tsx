@@ -87,6 +87,7 @@ export function ExpenseBreakdownChart({
                   stroke="var(--bg-card)"
                   labelLine={false}
                   label={renderInnerPercentLabel}
+                  isAnimationActive={false}
                 >
                   {data.map((entry) => (
                     <Cell key={entry.name} fill={entry.color} />

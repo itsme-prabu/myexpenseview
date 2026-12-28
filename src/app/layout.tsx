@@ -5,6 +5,7 @@ import { ThemeProvider } from "@/components/themes/theme-provider";
 import { AuthProvider } from "@/components/auth/auth-provider";
 import { SocialFinanceProvider } from "@/components/social/social-provider";
 import { DashboardStateProvider } from "@/components/dashboard/dashboard-state-provider";
+import { PersistentAppShell } from "@/components/layout/app-shell";
 import "./globals.css";
 
 const inter = Inter({
@@ -38,7 +39,7 @@ export default function RootLayout({
           <AuthProvider>
             <SocialFinanceProvider>
               <DashboardStateProvider>
-                {children}
+                <PersistentAppShell>{children}</PersistentAppShell>
                 <Toaster
                   position="top-right"
                   richColors

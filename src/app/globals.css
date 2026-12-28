@@ -309,13 +309,44 @@ body {
   }
 }
 
-/* Touch feedback on clickable interactive cards on mobile */
+/* Touch feedback on clickable interactive cards on mobile — disable heavy entrance/shadow transitions */
 @media (hover: none) and (pointer: coarse) {
+  .animate-fade-up {
+    animation: none !important;
+  }
+
+  .mev-card {
+    transition:
+      background-color 180ms ease,
+      border-color 180ms ease;
+  }
+
   button.mev-card-interactive:active,
   a.mev-card-interactive:active {
     transform: scale(0.985);
-    box-shadow: var(--card-shadow-hover);
   }
+}
+
+/* Also reduce entrance animations on small mobile viewports */
+@media (max-width: 767px) {
+  .animate-fade-up {
+    animation: none !important;
+  }
+}
+
+/* Lightweight indeterminate progress bar shown during slow route switches */
+@keyframes mev-nav-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+.mev-nav-progress {
+  animation: mev-nav-slide 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
 }
 
 /* Soft entrance animation — uses backwards fill so hover transforms are never overridden */

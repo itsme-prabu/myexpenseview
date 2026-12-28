@@ -1,14 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import {
-  AlertCircle,
   ArrowDownLeft,
   ArrowUpRight,
-  Paperclip,
+  ChevronDown,
+  ChevronUp,
   Pencil,
   PiggyBank,
   Plus,
@@ -22,8 +22,11 @@ import { CategoryManager } from "@/components/settings/category-manager";
 import { CategoryFormDialog } from "@/components/settings/category-form-dialog";
 import { PAYMENT_METHODS } from "@/lib/data/demo-data";
 import {
+  hasCustomExpenseOrderPreference,
+  partitionExpenseCategories,
+} from "@/lib/constants/quick-add-categories";
+import {
   transactionFormSchema,
-  validateReceiptFile,
   type TransactionFormValues,
 } from "@/lib/validation/transaction";
 import { CategoryIcon } from "@/components/ui/category-icon";
@@ -44,12 +47,10 @@ export function QuickAddModal() {
     mode,
   } = useDashboardState();
   const isEdit = Boolean(quickAdd.editingTransaction);
-  const [receiptName, setReceiptName] = useState<string>("");
-  const [receiptFile, setReceiptFile] = useState<File | null>(null);
-  const [receiptError, setReceiptError] = useState<string | null>(null);
   const [manageCategoriesOpen, setManageCategoriesOpen] = useState(false);
   const [newCategoryOpen, setNewCategoryOpen] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [showAllCategories, setShowAllCategories] = useState(false);
+  const [customOrderRevision, setCustomOrderRevision] = useState(0);
 
   const defaultDate = `${activeMonthKey}-25`;
 
@@ -85,10 +86,10 @@ export function QuickAddModal() {
     if (!quickAdd.open) {
       setManageCategoriesOpen(false);
       setNewCategoryOpen(false);
+      setShowAllCategories(false);
       return;
     }
-    setReceiptError(null);
-    if (fileInputRef.current) fileInputRef.current.value = "";
+    setShowAllCategories(false);
 
     if (quickAdd.editingTransaction) {
       const tx = quickAdd.editingTransaction;
@@ -104,8 +105,6 @@ export function QuickAddModal() {
         recurrenceFrequency: tx.recurrenceFrequency ?? "monthly",
         isShared: Boolean(tx.isShared),
       });
-      setReceiptName(tx.receiptName ?? "");
-      setReceiptFile(null);
     } else {
       const defaultType = quickAdd.defaultType;
       const firstForType =
@@ -127,13 +126,55 @@ export function QuickAddModal() {
         recurrenceFrequency: "monthly",
         isShared: false,
       });
-      setReceiptName("");
-      setReceiptFile(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quickAdd, activeMonthKey, reset]);
 
-  const categories = allCategories.filter((c) => c.type === selectedType);
+  const categories = useMemo(
+    () => allCategories.filter((c) => c.type === selectedType),
+    [allCategories, selectedType]
+  );
+
+  const hasSavedCustomExpenseOrder = useMemo(
+    () => {
+      void customOrderRevision;
+      return hasCustomExpenseOrderPreference();
+    },
+    [customOrderRevision]
+  );
+
+  const expensePartition = useMemo(
+    () =>
+      selectedType === "expense"
+        ? partitionExpenseCategories(
+            categories,
+            selectedCategoryId,
+            hasSavedCustomExpenseOrder
+          )
+        : null,
+    [categories, selectedCategoryId, selectedType, hasSavedCustomExpenseOrder]
+  );
+
+  const visibleCategories =
+    selectedType === "expense" && expensePartition
+      ? showAllCategories
+        ? expensePartition.ordered
+        : expensePartition.visibleWhenCollapsed
+      : categories;
+
+  const hiddenCategoryCount =
+    selectedType === "expense" && expensePartition
+      ? Math.max(
+          0,
+          expensePartition.ordered.length -
+            expensePartition.visibleWhenCollapsed.length
+        )
+      : 0;
+
+  const canToggleCategories =
+    selectedType === "expense" &&
+    expensePartition !== null &&
+    expensePartition.remaining.length > 0;
 
   const handleCategoryCreated = (created: CategoryMeta) => {
     if (created.type === "expense" || created.type === "income") {
@@ -161,9 +202,18 @@ export function QuickAddModal() {
 
   const handleTypeSwitch = (nextType: TransactionType) => {
     setValue("type", nextType);
+    setShowAllCategories(false);
     if (nextType === "savings") {
       setValue("categoryId", "savings");
       setValue("isShared", false);
+    } else if (nextType === "expense") {
+      const expenseList = allCategories.filter((c) => c.type === "expense");
+      const firstExpense = partitionExpenseCategories(
+        expenseList,
+        "",
+        hasSavedCustomExpenseOrder
+      ).primary[0];
+      setValue("categoryId", firstExpense?.id ?? "");
     } else {
       const firstCat = allCategories.find((c) => c.type === nextType);
       setValue("categoryId", firstCat?.id ?? "");
@@ -171,41 +221,7 @@ export function QuickAddModal() {
     }
   };
 
-  const handleReceiptChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const err = validateReceiptFile(file);
-    if (err) {
-      setReceiptError(err);
-      toast.error(err);
-      // Clear input value so user can pick a smaller image without losing form fields
-      e.target.value = "";
-      return;
-    }
-
-    setReceiptError(null);
-    setReceiptFile(file);
-    setReceiptName(file.name);
-  };
-
-  const handleRemoveReceipt = () => {
-    setReceiptFile(null);
-    setReceiptName("");
-    setReceiptError(null);
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  };
-
   const onSubmit = async (values: TransactionFormValues) => {
-    if (receiptFile) {
-      const err = validateReceiptFile(receiptFile);
-      if (err) {
-        setReceiptError(err);
-        toast.error(err);
-        return;
-      }
-    }
-
     const savingEntry = values.type === "savings";
     const cat = savingEntry
       ? undefined
@@ -235,10 +251,12 @@ export function QuickAddModal() {
           ? ((values.recurrenceFrequency ?? "monthly") as RecurrenceFrequency)
           : undefined,
         isShared: values.type === "expense" ? values.isShared : false,
-        receiptName: receiptName || undefined,
+        // Preserve any previously uploaded receipt when editing an existing entry
+        receiptName: isEdit
+          ? quickAdd.editingTransaction?.receiptName
+          : undefined,
       },
-      isEdit,
-      receiptFile
+      isEdit
     );
 
     if (!ok) return;
@@ -381,10 +399,10 @@ export function QuickAddModal() {
               )}
             </div>
 
-            {/* Category visual chips (hidden for Savings) */}
+            {/* Category compact chips (hidden for Savings) */}
             {!isSavings && (
               <div>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
+                <div className="mb-2 flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-foreground">
                     {selectedType === "income" ? "Income Source" : "Category"}
                   </span>
@@ -397,23 +415,29 @@ export function QuickAddModal() {
                     Edit
                   </button>
                 </div>
-                <div className="grid max-h-44 grid-cols-3 gap-2 overflow-y-auto pr-1 sm:grid-cols-4">
-                  {categories.map((cat) => {
+                <div className="grid grid-cols-2 gap-2">
+                  {visibleCategories.map((cat) => {
                     const active = cat.id === selectedCategoryId;
                     return (
                       <button
                         key={cat.id}
                         type="button"
-                        onClick={() => setValue("categoryId", cat.id)}
+                        onClick={() =>
+                          setValue("categoryId", cat.id, {
+                            shouldValidate: true,
+                            shouldDirty: true,
+                          })
+                        }
+                        aria-pressed={active}
                         className={cn(
-                          "mev-btn flex flex-col items-center gap-1 rounded-xl border px-2 py-2 text-center",
+                          "mev-pressable flex min-h-[44px] items-center gap-2 rounded-xl border px-2.5 py-2 text-left",
                           active
-                            ? "border-accent bg-accent-soft text-foreground shadow-xs"
-                            : "border-border bg-surface-muted/60 text-muted hover:border-accent/40 hover:text-foreground"
+                            ? "border-accent bg-accent-soft text-foreground shadow-xs ring-1 ring-accent/30"
+                            : "border-border bg-surface-muted/60 text-foreground/90 hover:border-accent/40 hover:bg-surface-muted"
                         )}
                       >
                         <span
-                          className="flex h-7 w-7 items-center justify-center rounded-full text-white"
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white"
                           style={{ backgroundColor: cat.color }}
                         >
                           <CategoryIcon
@@ -421,21 +445,50 @@ export function QuickAddModal() {
                             className="h-3.5 w-3.5"
                           />
                         </span>
-                        <span className="w-full truncate text-[11px] font-medium">
+                        <span className="min-w-0 flex-1 text-xs font-semibold leading-tight line-clamp-2">
                           {cat.name}
                         </span>
                       </button>
                     );
                   })}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setNewCategoryOpen(true)}
-                  className="mev-btn mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-accent/45 bg-accent-soft/45 px-3 py-2 text-xs font-bold text-accent hover:border-accent hover:bg-accent-soft"
-                >
-                  <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
-                  New Category
-                </button>
+
+                <div className="mt-2.5 flex flex-col gap-2">
+                  {canToggleCategories && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllCategories((prev) => !prev)}
+                      aria-expanded={showAllCategories}
+                      className="mev-pressable flex w-full items-center justify-center gap-1.5 rounded-xl border border-border bg-surface-muted/80 px-3 py-2 text-xs font-semibold text-foreground hover:border-accent/40 hover:bg-accent-soft/60 hover:text-accent"
+                    >
+                      {showAllCategories ? (
+                        <>
+                          <ChevronUp className="h-4 w-4 shrink-0" />
+                          <span>Show Less</span>
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown className="h-4 w-4 shrink-0" />
+                          <span>
+                            More Categories
+                            {hiddenCategoryCount > 0
+                              ? ` (${hiddenCategoryCount})`
+                              : ""}
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setNewCategoryOpen(true)}
+                    className="mev-pressable flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-accent/45 bg-accent-soft/45 px-3 py-2 text-xs font-bold text-accent hover:border-accent hover:bg-accent-soft"
+                  >
+                    <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
+                    New Category
+                  </button>
+                </div>
                 {errors.categoryId && (
                   <p className="mt-1 text-xs font-medium text-rose-500">
                     {errors.categoryId.message}
@@ -510,82 +563,36 @@ export function QuickAddModal() {
               )}
             </div>
 
-            {/* Toggles & Receipt (< 1 MB) */}
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center gap-2.5">
+            {/* Entry Toggles */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setValue("isRecurring", !isRecurring)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition",
+                  isRecurring
+                    ? "border-accent bg-accent-soft text-accent"
+                    : "border-border bg-surface-muted text-muted hover:text-foreground"
+                )}
+              >
+                <Repeat className="h-3.5 w-3.5" />
+                Recurring
+              </button>
+
+              {selectedType === "expense" && (
                 <button
                   type="button"
-                  onClick={() => setValue("isRecurring", !isRecurring)}
+                  onClick={() => setValue("isShared", !isShared)}
                   className={cn(
                     "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition",
-                    isRecurring
+                    isShared
                       ? "border-accent bg-accent-soft text-accent"
                       : "border-border bg-surface-muted text-muted hover:text-foreground"
                   )}
                 >
-                  <Repeat className="h-3.5 w-3.5" />
-                  Recurring
+                  <Users className="h-3.5 w-3.5" />
+                  Shared Expense
                 </button>
-
-                {selectedType === "expense" && (
-                  <button
-                    type="button"
-                    onClick={() => setValue("isShared", !isShared)}
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition",
-                      isShared
-                        ? "border-accent bg-accent-soft text-accent"
-                        : "border-border bg-surface-muted text-muted hover:text-foreground"
-                    )}
-                  >
-                    <Users className="h-3.5 w-3.5" />
-                    Shared Expense
-                  </button>
-                )}
-
-                {!isSavings && (
-                  <label className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface-muted px-3 py-1.5 text-xs font-semibold text-muted transition hover:text-foreground">
-                    <Paperclip className="h-3.5 w-3.5 shrink-0" />
-                    <span className="max-w-[160px] truncate">
-                      {receiptName ? receiptName : "Attach Receipt"}
-                    </span>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,image/gif"
-                      className="hidden"
-                      onChange={handleReceiptChange}
-                    />
-                  </label>
-                )}
-
-                {!isSavings && receiptName && (
-                  <button
-                    type="button"
-                    onClick={handleRemoveReceipt}
-                    className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 px-2.5 py-1 text-[11px] font-semibold text-rose-500 hover:bg-rose-500/10"
-                  >
-                    <X className="h-3 w-3" />
-                    Remove
-                  </button>
-                )}
-              </div>
-
-              {!isSavings && (
-                <p className="text-[11px] text-muted">
-                  Receipt image optional — <strong>maximum size under 1 MB</strong>{" "}
-                  (JPG, PNG, WebP, or GIF).
-                </p>
-              )}
-
-              {receiptError && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-300"
-                >
-                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <span>{receiptError}</span>
-                </div>
               )}
             </div>
 
@@ -684,7 +691,10 @@ export function QuickAddModal() {
             zIndexClass="z-[70]"
             onCategoryCreated={handleCategoryCreated}
             onCategoryDeleted={handleCategoryDeleted}
-            onOrderSaved={() => setManageCategoriesOpen(false)}
+            onOrderSaved={() => {
+              setCustomOrderRevision((n) => n + 1);
+              setManageCategoriesOpen(false);
+            }}
             onOrderCancelled={() => setManageCategoriesOpen(false)}
           />
         </Dialog.Content>

@@ -6,8 +6,13 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
+import { useRouter } from "next/navigation";
+import * as Dialog from "@radix-ui/react-dialog";
+import { Loader2, LogOut } from "lucide-react";
+import { toast } from "sonner";
 import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
@@ -21,42 +26,64 @@ interface AuthContextValue {
   loading: boolean;
   configured: boolean;
   refreshProfile: () => Promise<void>;
+  requestSignOut: () => void;
   signOut: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
   const configured = isSupabaseConfigured();
   const { setTheme } = useTheme();
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<ProfileRecord | null>(null);
   const [loading, setLoading] = useState<boolean>(configured);
+  const [logoutOpen, setLogoutOpen] = useState<boolean>(false);
+  const [loggingOut, setLoggingOut] = useState<boolean>(false);
+  const lastProfileUserIdRef = useRef<string | null>(null);
+  const profileInFlightRef = useRef<Promise<void> | null>(null);
 
   const fetchProfile = useCallback(
-    async (userId: string) => {
+    async (userId: string, options?: { force?: boolean }) => {
+      if (!options?.force && lastProfileUserIdRef.current === userId) {
+        return;
+      }
+      if (profileInFlightRef.current && !options?.force) {
+        return profileInFlightRef.current;
+      }
+
       const supabase = createClient();
       if (!supabase) return;
-      const { data, error } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", userId)
-        .maybeSingle();
 
-      if (!error && data) {
-        const record = data as ProfileRecord;
-        setProfile(record);
-        if (record.theme) {
-          setTheme(record.theme as ThemeId, { silent: true });
+      const task = (async () => {
+        const { data, error } = await supabase
+          .from("profiles")
+          .select("*")
+          .eq("id", userId)
+          .maybeSingle();
+
+        if (!error && data) {
+          lastProfileUserIdRef.current = userId;
+          const record = data as ProfileRecord;
+          setProfile(record);
+          if (record.theme) {
+            setTheme(record.theme as ThemeId, { silent: true });
+          }
         }
-      }
+      })().finally(() => {
+        profileInFlightRef.current = null;
+      });
+
+      profileInFlightRef.current = task;
+      return task;
     },
     [setTheme]
   );
 
   const refreshProfile = useCallback(async () => {
     if (!user) return;
-    await fetchProfile(user.id);
+    await fetchProfile(user.id, { force: true });
   }, [user, fetchProfile]);
 
   useEffect(() => {
@@ -73,34 +100,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     let active = true;
 
+    const applySessionUser = async (nextUser: User | null) => {
+      if (!active) return;
+      setUser((prev) => {
+        if (!prev && !nextUser) return prev;
+        if (
+          prev &&
+          nextUser &&
+          prev.id === nextUser.id &&
+          prev.email === nextUser.email &&
+          prev.updated_at === nextUser.updated_at
+        ) {
+          return prev;
+        }
+        return nextUser;
+      });
+      if (nextUser) {
+        await fetchProfile(nextUser.id);
+      } else {
+        lastProfileUserIdRef.current = null;
+        setProfile(null);
+      }
+      if (active) setLoading(false);
+    };
+
     supabase.auth
       .getUser()
-      .then(async ({ data }) => {
-        if (!active) return;
-        const currentUser = data.user ?? null;
-        setUser(currentUser);
-        if (currentUser) {
-          await fetchProfile(currentUser.id);
-        } else {
-          setProfile(null);
-        }
-        if (active) setLoading(false);
-      })
+      .then(({ data }) => applySessionUser(data.user ?? null))
       .catch(() => {
         if (active) setLoading(false);
       });
 
     const { data: listener } = supabase.auth.onAuthStateChange(
-      async (_event, session) => {
-        if (!active) return;
-        const nextUser = session?.user ?? null;
-        setUser(nextUser);
-        if (nextUser) {
-          await fetchProfile(nextUser.id);
-        } else {
-          setProfile(null);
-        }
-        setLoading(false);
+      (_event, session) => {
+        void applySessionUser(session?.user ?? null);
       }
     );
 
@@ -142,6 +175,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setProfile(null);
   }, []);
 
+  const requestSignOut = useCallback(() => {
+    setLogoutOpen(true);
+  }, []);
+
+  const handleConfirmLogout = useCallback(async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await signOut();
+      setLogoutOpen(false);
+      toast.success("Logged out");
+      router.push("/login");
+    } catch {
+      toast.error("Could not log out. Please try again.");
+    } finally {
+      setLoggingOut(false);
+    }
+  }, [loggingOut, signOut, router]);
+
   const value = useMemo(
     () => ({
       user,
@@ -149,12 +201,61 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loading,
       configured,
       refreshProfile,
+      requestSignOut,
       signOut,
     }),
-    [user, profile, loading, configured, refreshProfile, signOut]
+    [user, profile, loading, configured, refreshProfile, requestSignOut, signOut]
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {children}
+
+      {/* Shared Logout Confirmation Dialog */}
+      <Dialog.Root
+        open={logoutOpen}
+        onOpenChange={(open) => {
+          if (!loggingOut) setLogoutOpen(open);
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-[100] bg-slate-950/55 backdrop-blur-[2px]" />
+          <Dialog.Content
+            className="fixed left-1/2 top-1/2 z-[100] w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-3xl border border-border bg-surface p-6 shadow-2xl outline-none"
+          >
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-500">
+              <LogOut className="h-5 w-5" />
+            </div>
+            <Dialog.Title className="text-lg font-extrabold text-foreground">
+              Confirm Log Out
+            </Dialog.Title>
+            <Dialog.Description className="mt-1.5 text-sm leading-relaxed text-muted">
+              Are you sure you want to log out?
+            </Dialog.Description>
+            <div className="mt-6 grid grid-cols-2 gap-2.5 sm:flex sm:justify-end">
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={() => setLogoutOpen(false)}
+                className="mev-btn inline-flex h-11 items-center justify-center rounded-xl border border-border bg-surface-muted px-5 text-sm font-semibold text-foreground hover:bg-border/50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={handleConfirmLogout}
+                className="mev-btn inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-rose-500 px-5 text-sm font-bold text-white shadow-sm hover:bg-rose-600 disabled:opacity-60"
+              >
+                {loggingOut && <Loader2 className="h-4 w-4 animate-spin" />}
+                Log Out
+              </button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth() {

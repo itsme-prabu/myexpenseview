@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { toast } from "sonner";
@@ -126,9 +127,10 @@ export function SocialFinanceProvider({
   children: React.ReactNode;
 }) {
   const { user, profile, configured } = useAuth();
-  const isCloud = Boolean(configured && user);
+  const userId = user?.id ?? null;
+  const isCloud = Boolean(configured && userId);
   const mode: "cloud" | "demo" = isCloud ? "cloud" : "demo";
-  const currentUserId = user?.id ?? DEMO_CURRENT_USER_ID;
+  const currentUserId = userId ?? DEMO_CURRENT_USER_ID;
 
   const [friends, setFriends] = useState<FriendProfile[]>(DEMO_FRIENDS);
   const [friendRequests, setFriendRequests] =
@@ -138,22 +140,31 @@ export function SocialFinanceProvider({
   const [sharedExpenses, setSharedExpenses] =
     useState<SharedExpenseRecord[]>(DEMO_SHARED_EXPENSES);
   const [loans, setLoans] = useState<LoanRecord[]>(DEMO_LOANS);
+  const lastLoadedUserIdRef = useRef<string | null>(null);
+  const inFlightSocialRef = useRef<Promise<void> | null>(null);
 
-  const loadCloudSocial = useCallback(async () => {
-    if (!user) return;
+  const loadCloudSocial = useCallback(async (options?: { force?: boolean }) => {
+    if (!userId) return;
+    if (!options?.force && lastLoadedUserIdRef.current === userId) {
+      return;
+    }
+    if (inFlightSocialRef.current) {
+      return inFlightSocialRef.current;
+    }
     const supabase = createClient();
     if (!supabase) return;
 
+    const run = (async () => {
     try {
       const [frRes, ctRes, seRes, lnRes] = await Promise.all([
         supabase
           .from("friendships")
           .select("*")
-          .or(`requester_id.eq.${user.id},receiver_id.eq.${user.id}`),
+          .or(`requester_id.eq.${userId},receiver_id.eq.${userId}`),
         supabase
           .from("contacts")
           .select("*")
-          .eq("owner_id", user.id)
+          .eq("owner_id", userId)
           .order("created_at", { ascending: false }),
         supabase
           .from("shared_expenses")
@@ -164,15 +175,15 @@ export function SocialFinanceProvider({
         supabase
           .from("loans")
           .select("*, loan_repayments(*)")
-          .eq("owner_id", user.id)
+          .eq("owner_id", userId)
           .order("loan_date", { ascending: false }),
       ]);
 
       // Fetch profiles for any users referenced in friendships
       const otherIds = new Set<string>();
       for (const row of frRes.data ?? []) {
-        if (row.requester_id !== user.id) otherIds.add(row.requester_id as string);
-        if (row.receiver_id !== user.id) otherIds.add(row.receiver_id as string);
+        if (row.requester_id !== userId) otherIds.add(row.requester_id as string);
+        if (row.receiver_id !== userId) otherIds.add(row.receiver_id as string);
       }
 
       const profileMap = new Map<string, FriendProfile>();
@@ -194,7 +205,7 @@ export function SocialFinanceProvider({
       const acceptedFriends: FriendProfile[] = [];
       const pendingRequests: FriendRequestRecord[] = [];
       for (const row of frRes.data ?? []) {
-        const isRequester = row.requester_id === user.id;
+        const isRequester = row.requester_id === userId;
         const otherId = (isRequester ? row.receiver_id : row.requester_id) as string;
         const other = profileMap.get(otherId) ?? {
           id: otherId,
@@ -242,7 +253,7 @@ export function SocialFinanceProvider({
               contactId: (p.contact_id as string | null) ?? null,
               displayName: p.display_name as string,
               shareAmount: Number(p.share_amount),
-              isCurrentUser: p.user_id === user.id,
+              isCurrentUser: p.user_id === userId,
             })
           );
 
@@ -256,7 +267,7 @@ export function SocialFinanceProvider({
               receiverUserId: (s.receiver_user_id as string | null) ?? null,
               receiverContactId: (s.receiver_contact_id as string | null) ?? null,
               payerName:
-                s.payer_user_id === user.id
+                s.payer_user_id === userId
                   ? "Me"
                   : parts.find(
                       (p) =>
@@ -264,7 +275,7 @@ export function SocialFinanceProvider({
                         (s.payer_contact_id && p.contactId === s.payer_contact_id)
                     )?.displayName ?? "Participant",
               receiverName:
-                s.receiver_user_id === user.id
+                s.receiver_user_id === userId
                   ? "Me"
                   : parts.find(
                       (p) =>
@@ -280,7 +291,7 @@ export function SocialFinanceProvider({
             })
           );
 
-          const paidByIsMe = row.paid_by_user_id === user.id;
+          const paidByIsMe = row.paid_by_user_id === userId;
           const paidByName = paidByIsMe
             ? "Me"
             : row.paid_by_contact_id
@@ -336,22 +347,30 @@ export function SocialFinanceProvider({
         };
       });
       setLoans(loadedLoans);
+      lastLoadedUserIdRef.current = userId;
     } catch {
       toast.error("Could not load friends and shared expenses.");
+    } finally {
+      inFlightSocialRef.current = null;
     }
-  }, [user]);
+    })();
+
+    inFlightSocialRef.current = run;
+    return run;
+  }, [userId]);
 
   useEffect(() => {
-    if (isCloud) {
-      loadCloudSocial();
+    if (isCloud && userId) {
+      void loadCloudSocial();
     } else {
+      lastLoadedUserIdRef.current = null;
       setFriends(DEMO_FRIENDS);
       setFriendRequests(DEMO_FRIEND_REQUESTS);
       setManualContacts(DEMO_MANUAL_CONTACTS);
       setSharedExpenses(DEMO_SHARED_EXPENSES);
       setLoans(DEMO_LOANS);
     }
-  }, [isCloud, loadCloudSocial]);
+  }, [isCloud, userId, loadCloudSocial]);
 
   const outstandingDebts = useMemo(
     () => calculateOutstandingDebts(sharedExpenses, currentUserId),
@@ -472,7 +491,7 @@ export function SocialFinanceProvider({
           toast.error(error.message);
           return false;
         }
-        await loadCloudSocial();
+        await loadCloudSocial({ force: true });
         return true;
       }
 
@@ -513,7 +532,7 @@ export function SocialFinanceProvider({
           toast.error(error.message);
           return false;
         }
-        await loadCloudSocial();
+        await loadCloudSocial({ force: true });
         return true;
       }
 
@@ -555,7 +574,7 @@ export function SocialFinanceProvider({
           toast.error(error?.message ?? "Failed to add contact");
           return null;
         }
-        await loadCloudSocial();
+        await loadCloudSocial({ force: true });
         return {
           id: data.id as string,
           name: data.name as string,
@@ -590,7 +609,7 @@ export function SocialFinanceProvider({
           toast.error(error.message);
           return false;
         }
-        await loadCloudSocial();
+        await loadCloudSocial({ force: true });
         return true;
       }
 
@@ -635,7 +654,7 @@ export function SocialFinanceProvider({
             return false;
           }
         }
-        await loadCloudSocial();
+        await loadCloudSocial({ force: true });
         return true;
       }
 
@@ -712,7 +731,7 @@ export function SocialFinanceProvider({
           return false;
         }
 
-        await loadCloudSocial();
+        await loadCloudSocial({ force: true });
         return true;
       }
 
@@ -776,7 +795,7 @@ export function SocialFinanceProvider({
           toast.error(error.message);
           return false;
         }
-        await loadCloudSocial();
+        await loadCloudSocial({ force: true });
         return true;
       }
 
@@ -817,7 +836,7 @@ export function SocialFinanceProvider({
           toast.error(error.message);
           return false;
         }
-        await loadCloudSocial();
+        await loadCloudSocial({ force: true });
         return true;
       }
 
@@ -873,7 +892,7 @@ export function SocialFinanceProvider({
           toast.error(error.message);
           return false;
         }
-        await loadCloudSocial();
+        await loadCloudSocial({ force: true });
         return true;
       }
 
@@ -914,7 +933,7 @@ export function SocialFinanceProvider({
           toast.error(error.message);
           return false;
         }
-        await loadCloudSocial();
+        await loadCloudSocial({ force: true });
         return true;
       }
 
@@ -974,7 +993,7 @@ export function SocialFinanceProvider({
           toast.error(error.message);
           return false;
         }
-        await loadCloudSocial();
+        await loadCloudSocial({ force: true });
         return true;
       }
 
@@ -1017,7 +1036,7 @@ export function SocialFinanceProvider({
           toast.error(error.message);
           return false;
         }
-        await loadCloudSocial();
+        await loadCloudSocial({ force: true });
         return true;
       }
       setLoans((prev) => prev.filter((l) => l.id !== id));
@@ -1068,7 +1087,7 @@ export function SocialFinanceProvider({
           .update({ status: nextStatus })
           .eq("id", loanId)
           .eq("owner_id", user.id);
-        await loadCloudSocial();
+        await loadCloudSocial({ force: true });
         return true;
       }
 
@@ -1124,7 +1143,7 @@ export function SocialFinanceProvider({
       updateLoan,
       deleteLoan,
       recordLoanRepayment,
-      refreshSocial: loadCloudSocial,
+      refreshSocial: () => loadCloudSocial({ force: true }),
     }),
     [
       mode,

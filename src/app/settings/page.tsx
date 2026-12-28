@@ -1,8 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { toast } from "sonner";
 import {
   Bell,
   CreditCard,
@@ -21,8 +19,7 @@ import { useSocialFinance } from "@/components/social/social-provider";
 import { PAYMENT_METHODS } from "@/lib/data/demo-data";
 
 export default function SettingsPage() {
-  const router = useRouter();
-  const { user, profile, signOut } = useAuth();
+  const { user, profile, requestSignOut } = useAuth();
   const { friendRequests, sharedSummary } = useSocialFinance();
 
   const incomingCount = friendRequests.filter(
@@ -200,11 +197,7 @@ export default function SettingsPage() {
             {user ? (
               <button
                 type="button"
-                onClick={async () => {
-                  await signOut();
-                  toast.success("Logged out");
-                  router.push("/login");
-                }}
+                onClick={requestSignOut}
                 className="mev-btn inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-rose-500/30 px-4 text-xs font-bold text-rose-500 hover:bg-rose-500/10"
               >
                 <LogOut className="h-4 w-4" />

@@ -93,6 +93,7 @@ export function IncomeVsExpensesChart({
               fill={theme.charts.income}
               radius={[7, 7, 0, 0]}
               maxBarSize={26}
+              isAnimationActive={false}
             />
             <Bar
               dataKey="expenses"
@@ -100,6 +101,7 @@ export function IncomeVsExpensesChart({
               fill={theme.charts.expense}
               radius={[7, 7, 0, 0]}
               maxBarSize={26}
+              isAnimationActive={false}
             />
           </BarChart>
         </ResponsiveContainer>

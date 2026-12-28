@@ -9,6 +9,19 @@ export async function updateSession(request: NextRequest) {
     return supabaseResponse;
   }
 
+  // Skip remote auth round-trips on Next.js route prefetches and anonymous visits
+  // (no Supabase auth cookies present) so mobile page switches feel instantaneous.
+  const isPrefetch =
+    request.headers.get("next-router-prefetch") === "1" ||
+    request.headers.get("purpose") === "prefetch";
+  const hasAuthCookie = request.cookies
+    .getAll()
+    .some((cookie) => cookie.name.startsWith("sb-"));
+
+  if (isPrefetch || !hasAuthCookie) {
+    return supabaseResponse;
+  }
+
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,

@@ -90,3 +90,62 @@ export const NAV_ITEMS: NavItem[] = [
     stage: 1,
   },
 ];
+
+export interface RouteHeaderMeta {
+  title: string;
+  subtitle?: string;
+}
+
+export const ROUTE_HEADERS: Record<string, RouteHeaderMeta> = {
+  "/": { title: "Dashboard" },
+  "/dashboard": { title: "Dashboard" },
+  "/transactions": {
+    title: "Transactions",
+    subtitle: "Search, filter, sort, and manage all income & expenses",
+  },
+  "/budgets": {
+    title: "Budgets",
+  },
+  "/analytics": {
+    title: "Analytics",
+    subtitle: "Spending breakdowns, comparisons & factual trends",
+  },
+  "/shared-expenses": {
+    title: "Shared Expenses",
+    subtitle: "Split bills equally or custom, track partial payments & settle up",
+  },
+  "/friends": {
+    title: "Friends & Contacts",
+    subtitle: "Registered friends and private manual contacts (no account required)",
+  },
+  "/loans": {
+    title: "Loans",
+    subtitle: "Track money lent & borrowed separately from earned income and expenses",
+  },
+  "/reports": {
+    title: "Reports",
+    subtitle: "Download real PDFs, export CSV spreadsheets, or print summaries",
+  },
+  "/profile": {
+    title: "Profile",
+    subtitle: "Manage your display name, unique @username, avatar, and preferences",
+  },
+  "/settings": {
+    title: "Settings",
+    subtitle: "Customize your theme, currency, categories, payment methods & account",
+  },
+};
+
+export const PREFETCH_ROUTES = [
+  "/dashboard",
+  "/transactions",
+  "/analytics",
+  "/budgets",
+  "/reports",
+  "/settings",
+] as const;
+
+export function getRouteHeader(pathname: string): RouteHeaderMeta | null {
+  const clean = pathname !== "/" ? pathname.replace(/\/+$/, "") : "/";
+  return ROUTE_HEADERS[clean] ?? null;
+}

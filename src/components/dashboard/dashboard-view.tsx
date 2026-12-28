@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { Sparkles } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
@@ -9,9 +10,7 @@ import { useTheme } from "@/components/themes/theme-provider";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useSocialFinance } from "@/components/social/social-provider";
 import { SummaryCards } from "@/components/dashboard/summary-cards";
-import { ExpenseBreakdownChart } from "@/components/charts/expense-breakdown-chart";
-import { IncomeVsExpensesChart } from "@/components/charts/income-vs-expenses-chart";
-import { SpendingTrendChart } from "@/components/charts/spending-trend-chart";
+import { ChartSkeleton } from "@/components/charts/chart-skeleton";
 import { BudgetProgressCard } from "@/components/dashboard/budget-progress-card";
 import { TopCategoriesCard } from "@/components/dashboard/top-categories-card";
 import { SharedAndLoanSummaries } from "@/components/dashboard/shared-loan-summaries";
@@ -20,6 +19,30 @@ import {
   calculateDashboardSummary,
   calculateExpenseBreakdown,
 } from "@/lib/calculations/dashboard";
+
+const ExpenseBreakdownChart = dynamic(
+  () =>
+    import("@/components/charts/expense-breakdown-chart").then(
+      (m) => m.ExpenseBreakdownChart
+    ),
+  { ssr: false, loading: () => <ChartSkeleton height={220} title="Expense Breakdown" /> }
+);
+
+const IncomeVsExpensesChart = dynamic(
+  () =>
+    import("@/components/charts/income-vs-expenses-chart").then(
+      (m) => m.IncomeVsExpensesChart
+    ),
+  { ssr: false, loading: () => <ChartSkeleton height={220} title="Income vs Expenses" /> }
+);
+
+const SpendingTrendChart = dynamic(
+  () =>
+    import("@/components/charts/spending-trend-chart").then(
+      (m) => m.SpendingTrendChart
+    ),
+  { ssr: false, loading: () => <ChartSkeleton height={215} title="Spending Trend" /> }
+);
 
 function getTimeBasedGreeting(): string {
   const hour = new Date().getHours();

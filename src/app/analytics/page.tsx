@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   addDays,
   addMonths,
@@ -16,18 +17,6 @@ import {
   subWeeks,
 } from "date-fns";
 import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import {
   AlertCircle,
   Calendar,
   CalendarX2,
@@ -42,7 +31,7 @@ import {
 import { AppShell } from "@/components/layout/app-shell";
 import { useDashboardState } from "@/components/dashboard/dashboard-state-provider";
 import { useTheme } from "@/components/themes/theme-provider";
-import { ExpenseBreakdownChart } from "@/components/charts/expense-breakdown-chart";
+import { ChartSkeleton } from "@/components/charts/chart-skeleton";
 import { BudgetProgressCard } from "@/components/dashboard/budget-progress-card";
 import {
   buildIncomeExpenseComparison,
@@ -58,8 +47,40 @@ import {
   type SpendingGranularity,
 } from "@/lib/calculations/analytics";
 import { calculateExpenseBreakdown } from "@/lib/calculations/dashboard";
-import { formatCompactINR, formatINR } from "@/lib/formatting/currency";
+import { formatINR } from "@/lib/formatting/currency";
 import { cn } from "@/lib/utils";
+
+const ExpenseBreakdownChart = dynamic(
+  () =>
+    import("@/components/charts/expense-breakdown-chart").then(
+      (m) => m.ExpenseBreakdownChart
+    ),
+  { ssr: false, loading: () => <ChartSkeleton height={220} title="Expense Breakdown" /> }
+);
+
+const AnalyticsSpendingOverTimeChart = dynamic(
+  () =>
+    import("@/components/charts/analytics-charts").then(
+      (m) => m.AnalyticsSpendingOverTimeChart
+    ),
+  { ssr: false, loading: () => <div className="h-[250px] w-full animate-pulse rounded-xl bg-surface-muted/70" /> }
+);
+
+const AnalyticsPaymentMethodsChart = dynamic(
+  () =>
+    import("@/components/charts/analytics-charts").then(
+      (m) => m.AnalyticsPaymentMethodsChart
+    ),
+  { ssr: false, loading: () => <div className="h-[230px] w-full animate-pulse rounded-xl bg-surface-muted/70" /> }
+);
+
+const AnalyticsComparisonChart = dynamic(
+  () =>
+    import("@/components/charts/analytics-charts").then(
+      (m) => m.AnalyticsComparisonChart
+    ),
+  { ssr: false, loading: () => <div className="h-[230px] w-full animate-pulse rounded-xl bg-surface-muted/70" /> }
+);
 
 const PERIOD_MODES: { key: AnalyticsPeriodMode; label: string }[] = [
   { key: "daily", label: "Daily" },
@@ -661,70 +682,7 @@ export default function AnalyticsPage() {
                   No expenses recorded for this period.
                 </p>
               ) : (
-                <div className="h-[250px] w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart
-                      data={spendingSeries}
-                      margin={{ top: 10, right: 12, left: -12, bottom: 0 }}
-                    >
-                      <defs>
-                        <linearGradient id="analyticsGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop
-                            offset="0%"
-                            stopColor={theme.charts.balance}
-                            stopOpacity={0.32}
-                          />
-                          <stop
-                            offset="100%"
-                            stopColor={theme.charts.balance}
-                            stopOpacity={0.02}
-                          />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid
-                        strokeDasharray="3 3"
-                        vertical={false}
-                        stroke="var(--border-soft)"
-                      />
-                      <XAxis
-                        dataKey="label"
-                        axisLine={false}
-                        tickLine={false}
-                        tick={{ fill: "var(--text-muted)", fontSize: 11 }}
-                      />
-                      <YAxis
-                        axisLine={false}
-                        tickLine={false}
-                        tickFormatter={(v) => formatCompactINR(v)}
-                        tick={{ fill: "var(--text-muted)", fontSize: 11 }}
-                      />
-                      <Tooltip
-                        formatter={(value: number) => [formatINR(value), "Spent"]}
-                        contentStyle={{
-                          backgroundColor: "var(--bg-card)",
-                          border: "1px solid var(--border-soft)",
-                          borderRadius: "12px",
-                          color: "var(--text-primary)",
-                          fontSize: "12px",
-                          fontWeight: 600,
-                        }}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="amount"
-                        stroke={theme.charts.balance}
-                        strokeWidth={3}
-                        fill="url(#analyticsGrad)"
-                        dot={{
-                          r: 4,
-                          fill: theme.charts.balance,
-                          stroke: "var(--bg-card)",
-                          strokeWidth: 2,
-                        }}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
+                <AnalyticsSpendingOverTimeChart data={spendingSeries} />
               )}
             </section>
 
@@ -754,64 +712,7 @@ export default function AnalyticsPage() {
                     No expense entries in this period.
                   </p>
                 ) : (
-                  <div className="h-[230px] w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart
-                        data={paymentMethods}
-                        layout="vertical"
-                        margin={{ top: 4, right: 16, left: 10, bottom: 4 }}
-                      >
-                        <CartesianGrid
-                          strokeDasharray="3 3"
-                          horizontal={false}
-                          stroke="var(--border-soft)"
-                        />
-                        <XAxis
-                          type="number"
-                          axisLine={false}
-                          tickLine={false}
-                          tickFormatter={(v) => formatCompactINR(v)}
-                          tick={{ fill: "var(--text-muted)", fontSize: 11 }}
-                        />
-                        <YAxis
-                          type="category"
-                          dataKey="method"
-                          axisLine={false}
-                          tickLine={false}
-                          width={96}
-                          tick={{
-                            fill: "var(--text-primary)",
-                            fontSize: 12,
-                            fontWeight: 600,
-                          }}
-                        />
-                        <Tooltip
-                          formatter={(value: number) => [
-                            formatINR(value),
-                            "Spent",
-                          ]}
-                          contentStyle={{
-                            backgroundColor: "var(--bg-card)",
-                            border: "1px solid var(--border-soft)",
-                            borderRadius: "12px",
-                            fontSize: "12px",
-                          }}
-                        />
-                        <Bar dataKey="amount" radius={[0, 8, 8, 0]} maxBarSize={26}>
-                          {paymentMethods.map((item, idx) => (
-                            <Cell
-                              key={item.method}
-                              fill={
-                                theme.charts.series[
-                                  idx % theme.charts.series.length
-                                ]
-                              }
-                            />
-                          ))}
-                        </Bar>
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
+                  <AnalyticsPaymentMethodsChart data={paymentMethods} />
                 )}
               </div>
             </section>
@@ -828,56 +729,7 @@ export default function AnalyticsPage() {
                     No income or expense entries to compare.
                   </p>
                 ) : (
-                  <div className="h-[230px] w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart
-                        data={comparison.points}
-                        margin={{ top: 8, right: 6, left: -12, bottom: 0 }}
-                      >
-                        <CartesianGrid
-                          strokeDasharray="3 3"
-                          vertical={false}
-                          stroke="var(--border-soft)"
-                        />
-                        <XAxis
-                          dataKey="label"
-                          axisLine={false}
-                          tickLine={false}
-                          tick={{ fill: "var(--text-muted)", fontSize: 11 }}
-                        />
-                        <YAxis
-                          axisLine={false}
-                          tickLine={false}
-                          tickFormatter={(v) => formatCompactINR(v)}
-                          tick={{ fill: "var(--text-muted)", fontSize: 11 }}
-                        />
-                        <Tooltip
-                          formatter={(value: number, name: string) => [
-                            formatINR(value),
-                            name === "income" ? "Income" : "Expenses",
-                          ]}
-                          contentStyle={{
-                            backgroundColor: "var(--bg-card)",
-                            border: "1px solid var(--border-soft)",
-                            borderRadius: "12px",
-                            fontSize: "12px",
-                          }}
-                        />
-                        <Bar
-                          dataKey="income"
-                          fill={theme.charts.income}
-                          radius={[6, 6, 0, 0]}
-                          maxBarSize={24}
-                        />
-                        <Bar
-                          dataKey="expenses"
-                          fill={theme.charts.expense}
-                          radius={[6, 6, 0, 0]}
-                          maxBarSize={24}
-                        />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
+                  <AnalyticsComparisonChart data={comparison.points} />
                 )}
               </div>
 

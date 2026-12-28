@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -28,8 +27,7 @@ import { THEMES } from "@/lib/themes";
 import { cn } from "@/lib/utils";
 
 export default function ProfilePage() {
-  const router = useRouter();
-  const { user, profile, loading, configured, refreshProfile, signOut } =
+  const { user, profile, loading, configured, refreshProfile, requestSignOut } =
     useAuth();
   const { themeId, setTheme } = useTheme();
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -309,11 +307,7 @@ export default function ProfilePage() {
                 {user && (
                   <button
                     type="button"
-                    onClick={async () => {
-                      await signOut();
-                      toast.success("Logged out");
-                      router.push("/login");
-                    }}
+                    onClick={requestSignOut}
                     className="mev-btn inline-flex h-10 items-center gap-2 rounded-full border border-rose-500/30 px-4 text-xs font-bold text-rose-500 hover:bg-rose-500/10"
                   >
                     <LogOut className="h-4 w-4" />

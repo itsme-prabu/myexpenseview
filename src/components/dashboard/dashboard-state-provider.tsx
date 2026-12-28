@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { format, subMonths } from "date-fns";
@@ -182,11 +183,14 @@ export function DashboardStateProvider({
   children: React.ReactNode;
 }) {
   const { user, configured } = useAuth();
-  const isCloud = Boolean(configured && user);
+  const userId = user?.id ?? null;
+  const isCloud = Boolean(configured && userId);
   const mode: "cloud" | "demo" = isCloud ? "cloud" : "demo";
 
   const [activeMonthKey, setActiveMonthKey] = useState<string>("2024-10");
   const [loadingData, setLoadingData] = useState<boolean>(false);
+  const lastLoadedUserIdRef = useRef<string | null>(null);
+  const inFlightLoadRef = useRef<Promise<void> | null>(null);
 
   const [categories, setCategories] =
     useState<CategoryMeta[]>(DEFAULT_CATEGORIES);
@@ -215,142 +219,156 @@ export function DashboardStateProvider({
     }
   }, [isCloud]);
 
-  const loadCloudData = useCallback(async () => {
-    if (!user) return;
+  const loadCloudData = useCallback(async (options?: { force?: boolean }) => {
+    if (!userId) return;
+    if (!options?.force && lastLoadedUserIdRef.current === userId) {
+      return;
+    }
+    if (inFlightLoadRef.current) {
+      return inFlightLoadRef.current;
+    }
     const supabase = createClient();
     if (!supabase) return;
 
-    setLoadingData(true);
-    try {
-      const [catRes, txRes, budRes, recRes] = await Promise.all([
-        supabase
-          .from("categories")
-          .select("*")
-          .eq("user_id", user.id)
-          .order("sort_order", { ascending: true })
-          .order("name", { ascending: true }),
-        supabase
-          .from("transactions")
-          .select("*")
-          .eq("user_id", user.id)
-          .order("transaction_date", { ascending: false }),
-        supabase.from("budgets").select("*").eq("user_id", user.id),
-        supabase
-          .from("recurring_rules")
-          .select("*")
-          .eq("user_id", user.id)
-          .order("next_date", { ascending: true }),
-      ]);
+    const run = (async () => {
+      setLoadingData(true);
+      try {
+        const [catRes, txRes, budRes, recRes] = await Promise.all([
+          supabase
+            .from("categories")
+            .select("*")
+            .eq("user_id", userId)
+            .order("sort_order", { ascending: true })
+            .order("name", { ascending: true }),
+          supabase
+            .from("transactions")
+            .select("*")
+            .eq("user_id", userId)
+            .order("transaction_date", { ascending: false }),
+          supabase.from("budgets").select("*").eq("user_id", userId),
+          supabase
+            .from("recurring_rules")
+            .select("*")
+            .eq("user_id", userId)
+            .order("next_date", { ascending: true }),
+        ]);
 
-      const loadedCategories: CategoryMeta[] = sortCategoriesList(
-        (catRes.data ?? []).map((row, idx) => ({
-          id: row.id as string,
-          name: row.name as string,
-          group: (row.group_name as string) || "Personal",
-          icon: (row.icon as string) || "receipt",
-          color: (row.color as string) || "#5b6be8",
-          type: row.type as TransactionType,
-          parentId: (row.parent_id as string | null) ?? null,
-          sortOrder:
-            typeof row.sort_order === "number"
-              ? (row.sort_order as number)
-              : idx,
-        }))
-      );
-      const catById = new Map(loadedCategories.map((c) => [c.id, c]));
-
-      setCategories(loadedCategories);
-
-      const loadedTransactions: TransactionRecord[] = (txRes.data ?? []).map(
-        (row) => {
-          const txType = row.type as TransactionType;
-          const isSavings = txType === "savings";
-          const cat = row.category_id
-            ? catById.get(row.category_id as string)
-            : undefined;
-          return {
+        const loadedCategories: CategoryMeta[] = sortCategoriesList(
+          (catRes.data ?? []).map((row, idx) => ({
             id: row.id as string,
-            type: txType,
-            amount: Number(row.amount),
-            categoryId: isSavings ? "savings" : (row.category_id as string) || "",
-            categoryName: isSavings
-              ? "Savings"
-              : (cat?.name ?? "Uncategorized"),
-            categoryIcon: isSavings
-              ? "piggy-bank"
-              : (cat?.icon ?? "receipt"),
-            categoryColor: isSavings ? "#7c63f5" : (cat?.color ?? "#64748b"),
-            subcategory: (row.subcategory as string | undefined) ?? undefined,
-            description: ((row.description as string | null) ?? "").trim(),
-            date: row.transaction_date as string,
-            paymentMethod: row.payment_method as PaymentMethod,
-            status:
-              txType === "income"
-                ? "Received"
-                : txType === "savings"
-                  ? "Saved"
-                  : "Completed",
-            receiptName: (row.receipt_path as string | undefined) ?? undefined,
-          };
-        }
-      );
-      setAllTransactions(loadedTransactions);
+            name: row.name as string,
+            group: (row.group_name as string) || "Personal",
+            icon: (row.icon as string) || "receipt",
+            color: (row.color as string) || "#5b6be8",
+            type: row.type as TransactionType,
+            parentId: (row.parent_id as string | null) ?? null,
+            sortOrder:
+              typeof row.sort_order === "number"
+                ? (row.sort_order as number)
+                : idx,
+          }))
+        );
+        const catById = new Map(loadedCategories.map((c) => [c.id, c]));
 
-      const nextOverall: Record<string, number> = {};
-      const nextBudgets: BudgetItem[] = [];
-      for (const row of budRes.data ?? []) {
-        const key = `${row.year}-${String(row.month).padStart(2, "0")}`;
-        if (!row.category_id) {
-          nextOverall[key] = Number(row.limit_amount);
-        } else {
-          const cat = catById.get(row.category_id as string);
-          nextBudgets.push({
-            id: row.id as string,
-            categoryId: row.category_id as string,
-            categoryName: cat?.name ?? "Category",
-            limitAmount: Number(row.limit_amount),
-            spentAmount: 0,
-            warningThreshold: Number(row.warning_threshold ?? 80),
-            month: Number(row.month),
-            year: Number(row.year),
-          });
+        setCategories(loadedCategories);
+
+        const loadedTransactions: TransactionRecord[] = (txRes.data ?? []).map(
+          (row) => {
+            const txType = row.type as TransactionType;
+            const isSavings = txType === "savings";
+            const cat = row.category_id
+              ? catById.get(row.category_id as string)
+              : undefined;
+            return {
+              id: row.id as string,
+              type: txType,
+              amount: Number(row.amount),
+              categoryId: isSavings ? "savings" : (row.category_id as string) || "",
+              categoryName: isSavings
+                ? "Savings"
+                : (cat?.name ?? "Uncategorized"),
+              categoryIcon: isSavings
+                ? "piggy-bank"
+                : (cat?.icon ?? "receipt"),
+              categoryColor: isSavings ? "#7c63f5" : (cat?.color ?? "#64748b"),
+              subcategory: (row.subcategory as string | undefined) ?? undefined,
+              description: ((row.description as string | null) ?? "").trim(),
+              date: row.transaction_date as string,
+              paymentMethod: row.payment_method as PaymentMethod,
+              status:
+                txType === "income"
+                  ? "Received"
+                  : txType === "savings"
+                    ? "Saved"
+                    : "Completed",
+              receiptName: (row.receipt_path as string | undefined) ?? undefined,
+            };
+          }
+        );
+        setAllTransactions(loadedTransactions);
+
+        const nextOverall: Record<string, number> = {};
+        const nextBudgets: BudgetItem[] = [];
+        for (const row of budRes.data ?? []) {
+          const key = `${row.year}-${String(row.month).padStart(2, "0")}`;
+          if (!row.category_id) {
+            nextOverall[key] = Number(row.limit_amount);
+          } else {
+            const cat = catById.get(row.category_id as string);
+            nextBudgets.push({
+              id: row.id as string,
+              categoryId: row.category_id as string,
+              categoryName: cat?.name ?? "Category",
+              limitAmount: Number(row.limit_amount),
+              spentAmount: 0,
+              warningThreshold: Number(row.warning_threshold ?? 80),
+              month: Number(row.month),
+              year: Number(row.year),
+            });
+          }
         }
+        setOverallLimits(nextOverall);
+        setBudgets(nextBudgets);
+
+        const loadedRules: RecurringRuleRecord[] = (recRes.data ?? []).map(
+          (row) => {
+            const tpl = (row.transaction_template ?? {}) as RecurringRuleRecord["template"];
+            return {
+              id: row.id as string,
+              frequency: row.frequency as RecurrenceFrequency,
+              nextDate: row.next_date as string,
+              lastGeneratedDate: (row.last_generated_date as string | null) ?? null,
+              active: Boolean(row.active),
+              template: tpl,
+            };
+          }
+        );
+        setRecurringRules(loadedRules);
+        lastLoadedUserIdRef.current = userId;
+      } catch {
+        toast.error("Failed to load your saved data from Supabase.");
+      } finally {
+        setLoadingData(false);
+        inFlightLoadRef.current = null;
       }
-      setOverallLimits(nextOverall);
-      setBudgets(nextBudgets);
+    })();
 
-      const loadedRules: RecurringRuleRecord[] = (recRes.data ?? []).map(
-        (row) => {
-          const tpl = (row.transaction_template ?? {}) as RecurringRuleRecord["template"];
-          return {
-            id: row.id as string,
-            frequency: row.frequency as RecurrenceFrequency,
-            nextDate: row.next_date as string,
-            lastGeneratedDate: (row.last_generated_date as string | null) ?? null,
-            active: Boolean(row.active),
-            template: tpl,
-          };
-        }
-      );
-      setRecurringRules(loadedRules);
-    } catch {
-      toast.error("Failed to load your saved data from Supabase.");
-    } finally {
-      setLoadingData(false);
-    }
-  }, [user]);
+    inFlightLoadRef.current = run;
+    return run;
+  }, [userId]);
 
   useEffect(() => {
-    if (isCloud) {
-      loadCloudData();
+    if (isCloud && userId) {
+      void loadCloudData();
     } else {
+      lastLoadedUserIdRef.current = null;
       setCategories(DEFAULT_CATEGORIES);
       setAllTransactions(INITIAL_DEMO_TRANSACTIONS);
       setBudgets(INITIAL_DEMO_BUDGETS);
       setOverallLimits(INITIAL_DEMO_OVERALL);
       setRecurringRules(INITIAL_DEMO_RECURRING);
     }
-  }, [isCloud, loadCloudData]);
+  }, [isCloud, userId, loadCloudData]);
 
   const months = useMemo(() => buildMonthOptions(isCloud), [isCloud]);
 
@@ -530,7 +548,7 @@ export function DashboardStateProvider({
           }
         }
 
-        await loadCloudData();
+        await loadCloudData({ force: true });
         return true;
       }
 
@@ -579,7 +597,7 @@ export function DashboardStateProvider({
           toast.error(error.message);
           return;
         }
-        await loadCloudData();
+        setAllTransactions((prev) => prev.filter((t) => t.id !== id));
         return;
       }
 
@@ -615,16 +633,18 @@ export function DashboardStateProvider({
           toast.error(error?.message ?? "Failed to create category");
           return null;
         }
-        await loadCloudData();
-        return {
+        const created: CategoryMeta = {
           id: data.id as string,
           name: data.name as string,
           group: data.group_name as string,
           icon: data.icon as string,
           color: data.color as string,
           type: data.type as TransactionType,
+          parentId: (data.parent_id as string | null) ?? null,
           sortOrder: nextSortOrder,
         };
+        setCategories((prev) => sortCategoriesList([...prev, created]));
+        return created;
       }
 
       const newCat: CategoryMeta = {
@@ -657,7 +677,19 @@ export function DashboardStateProvider({
           toast.error(error.message);
           return false;
         }
-        await loadCloudData();
+        setCategories((prev) => prev.map((c) => (c.id === cat.id ? cat : c)));
+        setAllTransactions((prev) =>
+          prev.map((tx) =>
+            tx.categoryId === cat.id
+              ? {
+                  ...tx,
+                  categoryName: cat.name,
+                  categoryColor: cat.color,
+                  categoryIcon: cat.icon,
+                }
+              : tx
+          )
+        );
         return true;
       }
 
@@ -707,7 +739,7 @@ export function DashboardStateProvider({
           toast.error(error.message);
           return false;
         }
-        await loadCloudData();
+        await loadCloudData({ force: true });
         return true;
       }
 
@@ -760,12 +792,22 @@ export function DashboardStateProvider({
         const failed = results.find((r) => r.error);
         if (failed?.error) {
           toast.error(`Could not save category order: ${failed.error.message}`);
-          await loadCloudData();
+          await loadCloudData({ force: true });
           return false;
         }
       }
 
       // Apply sorted order deterministically across all consumers
+      if (type === "expense") {
+        try {
+          window.localStorage.setItem(
+            "myexpenseview.categories.customOrder.expense",
+            "1"
+          );
+        } catch {
+          // ignore storage errors
+        }
+      }
       setCategories((prev) =>
         sortCategoriesList(
           prev.map((c) =>
@@ -812,7 +854,7 @@ export function DashboardStateProvider({
             return false;
           }
         }
-        await loadCloudData();
+        await loadCloudData({ force: true });
         return true;
       }
 
@@ -878,7 +920,7 @@ export function DashboardStateProvider({
           toast.error(error.message);
           return false;
         }
-        await loadCloudData();
+        setBudgets((prev) => prev.filter((b) => b.id !== id));
         return true;
       }
       setBudgets((prev) => prev.filter((b) => b.id !== id));
@@ -925,7 +967,7 @@ export function DashboardStateProvider({
             return false;
           }
         }
-        await loadCloudData();
+        await loadCloudData({ force: true });
         return true;
       }
 
@@ -945,7 +987,9 @@ export function DashboardStateProvider({
           .update({ active })
           .eq("id", id)
           .eq("user_id", user.id);
-        await loadCloudData();
+        setRecurringRules((prev) =>
+          prev.map((r) => (r.id === id ? { ...r, active } : r))
+        );
         return;
       }
       setRecurringRules((prev) =>
@@ -965,7 +1009,7 @@ export function DashboardStateProvider({
           .delete()
           .eq("id", id)
           .eq("user_id", user.id);
-        await loadCloudData();
+        setRecurringRules((prev) => prev.filter((r) => r.id !== id));
         return;
       }
       setRecurringRules((prev) => prev.filter((r) => r.id !== id));
@@ -1002,7 +1046,7 @@ export function DashboardStateProvider({
       saveOverallBudget,
       toggleRecurringRule,
       deleteRecurringRule,
-      refreshData: loadCloudData,
+      refreshData: () => loadCloudData({ force: true }),
     }),
     [
       mode,

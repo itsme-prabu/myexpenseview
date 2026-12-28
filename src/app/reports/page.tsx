@@ -9,19 +9,38 @@ import {
   startOfMonth,
   startOfYear,
 } from "date-fns";
-import { Download, FileText, Printer } from "lucide-react";
+import * as Dialog from "@radix-ui/react-dialog";
+import {
+  Download,
+  FileDown,
+  FileText,
+  FolderDown,
+  Loader2,
+  Printer,
+  Share2,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/layout/app-shell";
 import { useDashboardState } from "@/components/dashboard/dashboard-state-provider";
 import { useSocialFinance } from "@/components/social/social-provider";
 import { useTheme } from "@/components/themes/theme-provider";
-import { filterTransactionsByRange } from "@/lib/calculations/analytics";
+import {
+  filterTransactionsByRange,
+  validateDateRange,
+} from "@/lib/calculations/analytics";
 import {
   calculateDashboardSummary,
   calculateExpenseBreakdown,
   calculateLoanTotals,
 } from "@/lib/calculations/dashboard";
 import { buildReportCsv, triggerCsvDownload } from "@/lib/exports/csv";
+import {
+  dispatchPdfToAndroid,
+  downloadPdfInBrowser,
+  generateReportPdf,
+  isAndroidNativePdfSupported,
+} from "@/lib/exports/pdf";
 import { formatINR, formatSignedINR } from "@/lib/formatting/currency";
 import { cn } from "@/lib/utils";
 
@@ -37,9 +56,14 @@ export default function ReportsPage() {
   const [fromDate, setFromDate] = useState("2024-10-01");
   const [toDate, setToDate] = useState("2024-10-31");
   const [generatedDateLabel, setGeneratedDateLabel] = useState("");
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfStatus, setPdfStatus] = useState<string>("");
+  const [isAndroidPdf, setIsAndroidPdf] = useState(false);
+  const [androidPdfModalOpen, setAndroidPdfModalOpen] = useState(false);
 
   useEffect(() => {
     setGeneratedDateLabel(format(new Date(), "MMM dd, yyyy"));
+    setIsAndroidPdf(isAndroidNativePdfSupported());
   }, []);
 
   const [includeSummary, setIncludeSummary] = useState(true);
@@ -95,6 +119,11 @@ export default function ReportsPage() {
         : `Custom Report (${fromDate} to ${toDate})`;
 
   const handleDownloadCsv = () => {
+    const rangeErr = validateDateRange(fromDate, toDate);
+    if (rangeErr) {
+      toast.error(rangeErr);
+      return;
+    }
     const csv = buildReportCsv({
       title: reportTitle,
       fromDate,
@@ -124,10 +153,111 @@ export default function ReportsPage() {
     toast.success("CSV report downloaded");
   };
 
+  const runPdfExport = async (mode: "browser" | "save" | "share") => {
+    if (pdfBusy) return;
+    const rangeErr = validateDateRange(fromDate, toDate);
+    if (rangeErr) {
+      toast.error(rangeErr);
+      return;
+    }
+
+    if (
+      !includeSummary &&
+      !includeCategories &&
+      !includeTransactions &&
+      !includeBudgets &&
+      !includeShared &&
+      !includeLoans
+    ) {
+      toast.error("Select at least one section to include in the PDF.");
+      return;
+    }
+
+    setPdfBusy(true);
+    setPdfStatus("Generating PDF...");
+    try {
+      const result = await generateReportPdf(
+        {
+          title: reportTitle,
+          fromDate,
+          toDate,
+          generatedLabel: generatedDateLabel || format(new Date(), "MMM dd, yyyy"),
+          accentHex: theme.preview.accent,
+          sidebarHex: theme.preview.sidebar,
+          includeSummary,
+          includeCategories,
+          includeTransactions,
+          includeBudgets,
+          includeShared,
+          includeLoans,
+          totalIncome: summary.totalIncome,
+          totalExpenses: summary.totalExpenses,
+          recordedSavings: summary.recordedSavings,
+          netBalance: summary.currentBalance,
+          savingsRate: summary.savingsRate,
+          categories,
+          transactions: matchingTx,
+          budgets: budgetsForMonth,
+          shared: sharedSummary,
+          loans: loanSummary,
+        },
+        (msg) => setPdfStatus(msg)
+      );
+
+      if (mode === "browser") {
+        downloadPdfInBrowser(result.blob, result.filename);
+        toast.success(
+          `PDF downloaded (${result.pageCount} ${result.pageCount === 1 ? "page" : "pages"})`
+        );
+      } else {
+        setAndroidPdfModalOpen(false);
+        setPdfStatus(
+          mode === "save" ? "Opening file picker..." : "Opening share sheet..."
+        );
+        const outcome = await dispatchPdfToAndroid(
+          mode,
+          result.base64,
+          result.filename
+        );
+        if (outcome.status === "saved") {
+          toast.success("PDF saved to your device!");
+        } else if (outcome.status === "shared") {
+          toast.success("Share sheet opened.");
+        } else if (outcome.status === "cancelled") {
+          toast.message("PDF save cancelled.");
+        } else {
+          toast.error(outcome.message || "Could not export PDF.");
+        }
+      }
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? `Failed to generate PDF: ${err.message}`
+          : "Failed to generate PDF. Please try again."
+      );
+    } finally {
+      setPdfBusy(false);
+      setPdfStatus("");
+    }
+  };
+
+  const handleDownloadPdfClick = () => {
+    const rangeErr = validateDateRange(fromDate, toDate);
+    if (rangeErr) {
+      toast.error(rangeErr);
+      return;
+    }
+    if (isAndroidPdf) {
+      setAndroidPdfModalOpen(true);
+    } else {
+      void runPdfExport("browser");
+    }
+  };
+
   return (
     <AppShell
       title="Reports"
-      subtitle="Export CSV spreadsheets or print clean PDF summaries"
+      subtitle="Download real PDFs, export CSV spreadsheets, or print summaries"
     >
       <div className="space-y-5">
         {/* Controls (hidden when printing) */}
@@ -260,19 +390,36 @@ export default function ReportsPage() {
               <button
                 type="button"
                 onClick={handleDownloadCsv}
-                className="mev-btn inline-flex h-10 items-center gap-2 rounded-full border border-border bg-surface px-5 text-xs font-bold text-foreground shadow-xs hover:border-accent/40 hover:bg-accent-soft"
+                disabled={pdfBusy}
+                className="mev-btn inline-flex h-10 items-center gap-2 rounded-full border border-border bg-surface px-4 text-xs font-bold text-foreground shadow-xs hover:border-accent/40 hover:bg-accent-soft disabled:opacity-55 sm:px-5"
               >
                 <Download className="h-4 w-4 text-accent" />
                 Download CSV
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
-                className="mev-cta inline-flex h-10 items-center gap-2 rounded-full px-5 text-xs font-bold"
+                onClick={handleDownloadPdfClick}
+                disabled={pdfBusy}
+                className="mev-cta inline-flex h-10 items-center gap-2 rounded-full px-4 text-xs font-bold disabled:opacity-65 sm:px-5"
               >
-                <Printer className="h-4 w-4" />
-                Print / Save PDF
+                {pdfBusy ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <FileDown className="h-4 w-4" />
+                )}
+                <span>{pdfBusy ? pdfStatus || "Generating PDF..." : "Download PDF"}</span>
               </button>
+              {!isAndroidPdf && (
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  disabled={pdfBusy}
+                  className="mev-btn inline-flex h-10 items-center gap-2 rounded-full border border-border bg-surface px-4 text-xs font-bold text-foreground shadow-xs hover:border-accent/40 hover:bg-accent-soft disabled:opacity-55"
+                >
+                  <Printer className="h-4 w-4 text-muted" />
+                  Print
+                </button>
+              )}
             </div>
           </div>
         </section>
@@ -531,6 +678,88 @@ export default function ReportsPage() {
           )}
         </article>
       </div>
+
+      {/* Android PDF Save / Share Action Dialog */}
+      <Dialog.Root
+        open={androidPdfModalOpen}
+        onOpenChange={(open) => {
+          if (!pdfBusy) setAndroidPdfModalOpen(open);
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-[2px]" />
+          <Dialog.Content className="fixed inset-x-0 bottom-0 z-50 rounded-t-3xl border border-border bg-surface p-5 pb-[calc(1.25rem+var(--mev-safe-bottom))] shadow-2xl sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:w-full sm:max-w-sm sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:p-6">
+            <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-border sm:hidden" />
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <Dialog.Title className="text-base font-extrabold text-foreground">
+                  Export PDF Report
+                </Dialog.Title>
+                <Dialog.Description className="mt-0.5 text-xs text-muted">
+                  Choose how you want to save or share this PDF on Android.
+                </Dialog.Description>
+              </div>
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  disabled={pdfBusy}
+                  aria-label="Close"
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-muted text-muted"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </Dialog.Close>
+            </div>
+
+            <div className="mt-4 space-y-2.5">
+              <button
+                type="button"
+                disabled={pdfBusy}
+                onClick={() => void runPdfExport("save")}
+                className="mev-btn flex w-full items-center gap-3 rounded-2xl border border-border bg-surface-muted p-3.5 text-left hover:border-accent/40 hover:bg-accent-soft disabled:opacity-60"
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-white">
+                  <FolderDown className="h-5 w-5" />
+                </span>
+                <div>
+                  <p className="text-sm font-bold text-foreground">
+                    Save to Device
+                  </p>
+                  <p className="text-[11px] text-muted">
+                    Choose a folder with the Android system file picker
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                disabled={pdfBusy}
+                onClick={() => void runPdfExport("share")}
+                className="mev-btn flex w-full items-center gap-3 rounded-2xl border border-border bg-surface-muted p-3.5 text-left hover:border-accent/40 hover:bg-accent-soft disabled:opacity-60"
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500 text-white">
+                  <Share2 className="h-5 w-5" />
+                </span>
+                <div>
+                  <p className="text-sm font-bold text-foreground">
+                    Share PDF
+                  </p>
+                  <p className="text-[11px] text-muted">
+                    Send via WhatsApp, Email, Drive, or other apps
+                  </p>
+                </div>
+              </button>
+            </div>
+
+            {pdfBusy && (
+              <div className="mt-4 flex items-center justify-center gap-2 text-xs font-semibold text-accent">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>{pdfStatus || "Generating PDF..."}</span>
+              </div>
+            )}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </AppShell>
   );
 }

@@ -88,6 +88,7 @@ export function SpendingTrendChart({ data }: { data: DailySpendPoint[] }) {
               stroke={strokeColor}
               strokeWidth={3}
               fill="url(#mevSpendGrad)"
+              isAnimationActive={false}
               dot={{
                 r: 4.5,
                 fill: strokeColor,
