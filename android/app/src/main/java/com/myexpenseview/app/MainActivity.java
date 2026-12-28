@@ -34,6 +34,8 @@ import androidx.core.content.FileProvider;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PluginCall;
 import com.getcapacitor.WebViewListener;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -66,6 +68,7 @@ public class MainActivity extends BridgeActivity {
     private byte[] pendingFileBytes = null;
     private String pendingFileName = null;
     private String pendingFileMimeType = null;
+    private PluginCall pendingPluginCall = null;
     private boolean savePickerInFlight = false;
     private ActivityResultLauncher<Intent> createFileLauncher;
 
@@ -122,9 +125,10 @@ public class MainActivity extends BridgeActivity {
         runOnUiThread(() -> {
             try {
                 JSONObject detail = new JSONObject();
-                detail.put("bridgeVersion", 2);
+                detail.put("bridgeVersion", 3);
                 detail.put("appVersion", readAppVersionLabel());
                 detail.put("hasSaveFileWithPicker", true);
+                detail.put("hasReportDownloadPlugin", true);
                 String js = "window.dispatchEvent(new CustomEvent('mev-native-ready',{detail:" + detail.toString() + "}));";
                 webView.evaluateJavascript(js, null);
             } catch (Exception ignored) {
@@ -153,6 +157,10 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Register Capacitor ReportDownload plugin before super.onCreate() so it is injected
+        // via Capacitor's DOCUMENT_START_SCRIPT before any remote page script runs.
+        registerPlugin(ReportDownloadPlugin.class);
+
         // Register notification permission launcher before STARTED lifecycle state.
         notificationPermissionLauncher = registerForActivityResult(
             new ActivityResultContracts.RequestPermission(),
@@ -474,6 +482,204 @@ public class MainActivity extends BridgeActivity {
         return "Report";
     }
 
+    public JSObject getDownloadPluginInfo() {
+        JSObject info = new JSObject();
+        info.put("bridgeVersion", 3);
+        info.put("appVersion", readAppVersionLabel());
+        info.put("hasSaveFileWithPicker", true);
+        info.put("hasNotifications", true);
+        info.put("notificationsEnabled", areAppNotificationsEnabled());
+        return info;
+    }
+
+    private boolean areAppNotificationsEnabled() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                int permission = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS);
+                if (permission != PackageManager.PERMISSION_GRANTED) {
+                    return false;
+                }
+            }
+            return NotificationManagerCompat.from(this).areNotificationsEnabled();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    public void saveFileFromPlugin(
+        final String base64Data,
+        final String rawFilename,
+        final String rawMimeType,
+        final PluginCall call
+    ) {
+        runOnUiThread(() -> startSaveFileWithPicker(base64Data, rawFilename, rawMimeType, call));
+    }
+
+    public void shareFileFromPlugin(
+        final String base64Data,
+        final String rawFilename,
+        final String rawMimeType,
+        final PluginCall call
+    ) {
+        runOnUiThread(() -> startShareFile(base64Data, rawFilename, rawMimeType, call));
+    }
+
+    private void startSaveFileWithPicker(
+        final String base64Data,
+        final String rawFilename,
+        final String rawMimeType,
+        final PluginCall pluginCall
+    ) {
+        String mimeType = (rawMimeType != null && !rawMimeType.trim().isEmpty())
+            ? rawMimeType.trim()
+            : "application/octet-stream";
+        String filename = sanitizeReportFilename(rawFilename, mimeType);
+        if (savePickerInFlight) {
+            String busyMsg = "A file save dialog is already open.";
+            if (pluginCall != null) {
+                JSObject payload = buildResultObject("error", busyMsg, filename, false, "not_required");
+                pluginCall.resolve(payload);
+            } else {
+                notifyFileResult("error", busyMsg, filename, false, "not_required");
+            }
+            return;
+        }
+        if (base64Data == null || base64Data.isEmpty()) {
+            String emptyMsg = "File content was empty.";
+            if (pluginCall != null) {
+                pluginCall.resolve(buildResultObject("error", emptyMsg, filename, false, "not_required"));
+            } else {
+                notifyFileResult("error", emptyMsg, filename, false, "not_required");
+            }
+            return;
+        }
+        try {
+            String pureBase64 = base64Data.contains(",")
+                ? base64Data.substring(base64Data.indexOf(',') + 1)
+                : base64Data;
+            pendingFileBytes = Base64.decode(pureBase64, Base64.DEFAULT);
+            pendingFileName = filename;
+            pendingFileMimeType = mimeType;
+            pendingPluginCall = pluginCall;
+            savePickerInFlight = true;
+
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType(mimeType);
+            intent.putExtra(Intent.EXTRA_TITLE, filename);
+            createFileLauncher.launch(intent);
+        } catch (Exception ex) {
+            pendingFileBytes = null;
+            pendingFileName = null;
+            pendingFileMimeType = null;
+            pendingPluginCall = null;
+            savePickerInFlight = false;
+            String msg = ex.getMessage() != null ? ex.getMessage() : "Unable to open file picker.";
+            if (pluginCall != null) {
+                pluginCall.resolve(buildResultObject("error", msg, filename, false, "not_required"));
+            } else {
+                notifyFileResult("error", msg, filename, false, "not_required");
+            }
+        }
+    }
+
+    private void startShareFile(
+        final String base64Data,
+        final String rawFilename,
+        final String rawMimeType,
+        final PluginCall pluginCall
+    ) {
+        String mimeType = (rawMimeType != null && !rawMimeType.trim().isEmpty())
+            ? rawMimeType.trim()
+            : "application/octet-stream";
+        String filename = sanitizeReportFilename(rawFilename, mimeType);
+        if (base64Data == null || base64Data.isEmpty()) {
+            String emptyMsg = "File content was empty.";
+            if (pluginCall != null) {
+                pluginCall.resolve(buildResultObject("error", emptyMsg, filename, false, "not_required"));
+            } else {
+                notifyFileResult("error", emptyMsg, filename, false, "not_required");
+            }
+            return;
+        }
+        new Thread(() -> {
+            try {
+                String pureBase64 = base64Data.contains(",")
+                    ? base64Data.substring(base64Data.indexOf(',') + 1)
+                    : base64Data;
+                byte[] bytes = Base64.decode(pureBase64, Base64.DEFAULT);
+
+                File shareDir = new File(getCacheDir(), "shared_reports");
+                if (!shareDir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    shareDir.mkdirs();
+                }
+                File outFile = new File(shareDir, filename);
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    fos.write(bytes);
+                    fos.flush();
+                }
+
+                Uri contentUri = FileProvider.getUriForFile(
+                    MainActivity.this,
+                    getPackageName() + ".fileprovider",
+                    outFile
+                );
+
+                runOnUiThread(() -> {
+                    try {
+                        Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                        shareIntent.setType(mimeType);
+                        shareIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
+                        shareIntent.putExtra(Intent.EXTRA_SUBJECT, filename);
+                        shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        Intent chooser = Intent.createChooser(
+                            shareIntent,
+                            "Share " + getFormatLabel(filename, mimeType)
+                        );
+                        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivity(chooser);
+                        if (pluginCall != null) {
+                            pluginCall.resolve(buildResultObject("shared", "Opening share sheet...", filename, false, "not_required"));
+                        } else {
+                            notifyFileResult("shared", "Opening share sheet...", filename, false, "not_required");
+                        }
+                    } catch (Exception ex) {
+                        String msg = ex.getMessage() != null ? ex.getMessage() : "Unable to share file.";
+                        if (pluginCall != null) {
+                            pluginCall.resolve(buildResultObject("error", msg, filename, false, "not_required"));
+                        } else {
+                            notifyFileResult("error", msg, filename, false, "not_required");
+                        }
+                    }
+                });
+            } catch (Exception ex) {
+                String msg = ex.getMessage() != null ? ex.getMessage() : "Failed to prepare file for sharing.";
+                if (pluginCall != null) {
+                    runOnUiThread(() -> pluginCall.resolve(buildResultObject("error", msg, filename, false, "not_required")));
+                } else {
+                    notifyFileResult("error", msg, filename, false, "not_required");
+                }
+            }
+        }).start();
+    }
+
+    private static JSObject buildResultObject(
+        String status,
+        String message,
+        String filename,
+        boolean notified,
+        String notificationStatus
+    ) {
+        JSObject obj = new JSObject();
+        obj.put("status", status);
+        obj.put("message", message);
+        obj.put("filename", filename);
+        obj.put("notified", notified);
+        obj.put("notificationStatus", notificationStatus);
+        return obj;
+    }
+
     private void notifyFileResult(
         String status,
         String message,
@@ -482,6 +688,18 @@ public class MainActivity extends BridgeActivity {
         String notificationStatus
     ) {
         runOnUiThread(() -> {
+            // Resolve active Capacitor plugin call first if present.
+            if (pendingPluginCall != null) {
+                PluginCall call = pendingPluginCall;
+                pendingPluginCall = null;
+                try {
+                    call.resolve(buildResultObject(status, message, filename, notified, notificationStatus));
+                } catch (Exception ignored) {
+                    // ignore already-resolved call
+                }
+                return;
+            }
+
             if (this.bridge == null || this.bridge.getWebView() == null) return;
             try {
                 JSONObject payload = new JSONObject();
@@ -600,10 +818,10 @@ public class MainActivity extends BridgeActivity {
         return Color.parseColor(fallbackHex);
     }
 
-    private final class SystemBarBridge {
+    public final class SystemBarBridge {
         private final WebView webView;
 
-        SystemBarBridge(WebView webView) {
+        public SystemBarBridge(WebView webView) {
             this.webView = webView;
         }
 
@@ -622,7 +840,7 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public int getBridgeVersion() {
-            return 2;
+            return 3;
         }
 
         @JavascriptInterface
@@ -667,40 +885,7 @@ public class MainActivity extends BridgeActivity {
         public void saveFileWithPicker(final String base64Data, final String rawFilename, final String rawMimeType) {
             runOnUiThread(() -> {
                 if (!isTrustedOrigin()) return;
-                String mimeType = (rawMimeType != null && !rawMimeType.trim().isEmpty())
-                    ? rawMimeType.trim()
-                    : "application/octet-stream";
-                String filename = sanitizeReportFilename(rawFilename, mimeType);
-                if (savePickerInFlight) {
-                    notifyFileResult("error", "A file save dialog is already open.", filename, false, "not_required");
-                    return;
-                }
-                if (base64Data == null || base64Data.isEmpty()) {
-                    notifyFileResult("error", "File content was empty.", filename, false, "not_required");
-                    return;
-                }
-                try {
-                    String pureBase64 = base64Data.contains(",")
-                        ? base64Data.substring(base64Data.indexOf(',') + 1)
-                        : base64Data;
-                    pendingFileBytes = Base64.decode(pureBase64, Base64.DEFAULT);
-                    pendingFileName = filename;
-                    pendingFileMimeType = mimeType;
-                    savePickerInFlight = true;
-
-                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                    intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    intent.setType(mimeType);
-                    intent.putExtra(Intent.EXTRA_TITLE, filename);
-                    createFileLauncher.launch(intent);
-                } catch (Exception ex) {
-                    pendingFileBytes = null;
-                    pendingFileName = null;
-                    pendingFileMimeType = null;
-                    savePickerInFlight = false;
-                    String msg = ex.getMessage() != null ? ex.getMessage() : "Unable to open file picker.";
-                    notifyFileResult("error", msg, filename, false, "not_required");
-                }
+                startSaveFileWithPicker(base64Data, rawFilename, rawMimeType, null);
             });
         }
 
@@ -708,62 +893,7 @@ public class MainActivity extends BridgeActivity {
         public void shareFile(final String base64Data, final String rawFilename, final String rawMimeType) {
             runOnUiThread(() -> {
                 if (!isTrustedOrigin()) return;
-                String mimeType = (rawMimeType != null && !rawMimeType.trim().isEmpty())
-                    ? rawMimeType.trim()
-                    : "application/octet-stream";
-                String filename = sanitizeReportFilename(rawFilename, mimeType);
-                if (base64Data == null || base64Data.isEmpty()) {
-                    notifyFileResult("error", "File content was empty.", filename, false, "not_required");
-                    return;
-                }
-                new Thread(() -> {
-                    try {
-                        String pureBase64 = base64Data.contains(",")
-                            ? base64Data.substring(base64Data.indexOf(',') + 1)
-                            : base64Data;
-                        byte[] bytes = Base64.decode(pureBase64, Base64.DEFAULT);
-
-                        File shareDir = new File(getCacheDir(), "shared_reports");
-                        if (!shareDir.exists()) {
-                            //noinspection ResultOfMethodCallIgnored
-                            shareDir.mkdirs();
-                        }
-                        File outFile = new File(shareDir, filename);
-                        try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                            fos.write(bytes);
-                            fos.flush();
-                        }
-
-                        Uri contentUri = FileProvider.getUriForFile(
-                            MainActivity.this,
-                            getPackageName() + ".fileprovider",
-                            outFile
-                        );
-
-                        runOnUiThread(() -> {
-                            try {
-                                Intent shareIntent = new Intent(Intent.ACTION_SEND);
-                                shareIntent.setType(mimeType);
-                                shareIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
-                                shareIntent.putExtra(Intent.EXTRA_SUBJECT, filename);
-                                shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                                Intent chooser = Intent.createChooser(
-                                    shareIntent,
-                                    "Share " + getFormatLabel(filename, mimeType)
-                                );
-                                chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                                startActivity(chooser);
-                                notifyFileResult("shared", "Opening share sheet...", filename, false, "not_required");
-                            } catch (Exception ex) {
-                                String msg = ex.getMessage() != null ? ex.getMessage() : "Unable to share file.";
-                                notifyFileResult("error", msg, filename, false, "not_required");
-                            }
-                        });
-                    } catch (Exception ex) {
-                        String msg = ex.getMessage() != null ? ex.getMessage() : "Failed to prepare file for sharing.";
-                        notifyFileResult("error", msg, filename, false, "not_required");
-                    }
-                }).start();
+                startShareFile(base64Data, rawFilename, rawMimeType, null);
             });
         }
 

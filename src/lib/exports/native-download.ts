@@ -1,3 +1,5 @@
+import { Capacitor, registerPlugin } from "@capacitor/core";
+
 export type NativeFileAction = "save" | "share";
 
 export type NotificationStatus =
@@ -14,9 +16,40 @@ export interface NativeFileResultPayload {
   notificationStatus?: NotificationStatus;
 }
 
+export interface ReportDownloadPluginInfo {
+  bridgeVersion?: number;
+  appVersion?: string;
+  hasSaveFileWithPicker?: boolean;
+  hasNotifications?: boolean;
+  notificationsEnabled?: boolean;
+}
+
+export interface ReportDownloadPlugin {
+  getInfo(): Promise<ReportDownloadPluginInfo>;
+  saveFile(options: {
+    base64Data: string;
+    filename: string;
+    mimeType: string;
+  }): Promise<NativeFileResultPayload>;
+  shareFile(options: {
+    base64Data: string;
+    filename: string;
+    mimeType: string;
+  }): Promise<NativeFileResultPayload>;
+}
+
+/**
+ * Registered via @capacitor/core so Capacitor routes calls to the native
+ * Android ReportDownloadPlugin across all Capacitor 8 runtimes (rather than
+ * relying only on window.Capacitor.Plugins.ReportDownload).
+ */
+export const ReportDownload =
+  registerPlugin<ReportDownloadPlugin>("ReportDownload");
+
 interface NativeDownloadBridge {
   getBridgeVersion?: () => number;
   getAppVersion?: () => string;
+  setSystemBars?: (...args: unknown[]) => void;
   saveFileWithPicker?: (
     base64Data: string,
     filename: string,
@@ -31,9 +64,21 @@ interface NativeDownloadBridge {
   sharePdf?: (base64Data: string, filename: string) => void;
 }
 
-interface CapacitorLike {
-  isNativePlatform?: () => boolean;
-  getPlatform?: () => string;
+export interface NativeDownloadDiagnostics {
+  isAndroidRuntime: boolean;
+  hasCapacitor: boolean;
+  capacitorPlatform: string | null;
+  isNativePlatform: boolean;
+  hasReportDownloadPlugin: boolean;
+  hasJsBridge: boolean;
+  hasSaveFileWithPicker: boolean;
+  hasLegacyPdfPicker: boolean;
+  hasSetSystemBars: boolean;
+  bridgeVersion: number | null;
+  appVersion: string | null;
+  notificationsEnabled: boolean | null;
+  activeTransport: "plugin" | "js-bridge" | "none";
+  currentLocation: string;
 }
 
 function getNativeBridge(): NativeDownloadBridge | null {
@@ -44,35 +89,62 @@ function getNativeBridge(): NativeDownloadBridge | null {
   return win.MyExpenseViewNative ?? null;
 }
 
-/**
- * Detects whether the page is running inside the MyExpenseView Android app
- * (including older APKs that do not yet expose saveFileWithPicker).
- */
-export function isAndroidAppRuntime(): boolean {
-  if (typeof window === "undefined") return false;
-  if (getNativeBridge() !== null) return true;
-  const win = window as Window & { Capacitor?: CapacitorLike };
-  if (
-    typeof win.Capacitor?.isNativePlatform === "function" &&
-    win.Capacitor.isNativePlatform() &&
-    typeof win.Capacitor.getPlatform === "function" &&
-    win.Capacitor.getPlatform() === "android"
-  ) {
-    return true;
+function readCapacitorRuntime(): {
+  hasCapacitor: boolean;
+  platform: string | null;
+  isNative: boolean;
+} {
+  if (typeof window === "undefined") {
+    return { hasCapacitor: false, platform: null, isNative: false };
   }
-  return false;
+  try {
+    const platform = Capacitor.getPlatform();
+    const isNative = Capacitor.isNativePlatform();
+    return { hasCapacitor: true, platform, isNative };
+  } catch {
+    return { hasCapacitor: false, platform: null, isNative: false };
+  }
 }
 
 /**
- * Returns true only when the installed Android APK supports native Save As
- * saving for PDF, CSV, and Excel via ACTION_CREATE_DOCUMENT.
+ * Checks whether the native Android ReportDownload Capacitor plugin is
+ * actually registered and available on this device.
+ */
+export function isReportDownloadPluginAvailable(): boolean {
+  const { platform, isNative } = readCapacitorRuntime();
+  if (!isNative || platform !== "android") return false;
+  try {
+    return Capacitor.isPluginAvailable("ReportDownload");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Detects whether the page is running inside the MyExpenseView Android app
+ * (including older APKs that do not yet expose ReportDownload or saveFileWithPicker).
+ */
+export function isAndroidAppRuntime(): boolean {
+  if (typeof window === "undefined") return false;
+  if (isReportDownloadPluginAvailable()) return true;
+  if (getNativeBridge() !== null) return true;
+  const { platform, isNative } = readCapacitorRuntime();
+  return isNative && platform === "android";
+}
+
+/**
+ * Returns true when the installed Android APK supports native Save As saving
+ * for PDF, CSV, and Excel via either the registered ReportDownload plugin or
+ * the MyExpenseViewNative JS bridge.
  */
 export function isAndroidNativeFileSupported(): boolean {
+  if (isReportDownloadPluginAvailable()) return true;
   const bridge = getNativeBridge();
   return typeof bridge?.saveFileWithPicker === "function";
 }
 
 export function isAndroidNativeShareSupported(): boolean {
+  if (isReportDownloadPluginAvailable()) return true;
   const bridge = getNativeBridge();
   return typeof bridge?.shareFile === "function";
 }
@@ -90,6 +162,76 @@ export function getAndroidAppVersion(): string | null {
     }
   }
   return null;
+}
+
+export function collectNativeDownloadDiagnostics(): NativeDownloadDiagnostics {
+  const { hasCapacitor, platform: capacitorPlatform, isNative: isNativePlatform } =
+    readCapacitorRuntime();
+  const bridge = getNativeBridge();
+
+  const hasPlugin = isReportDownloadPluginAvailable();
+  const hasJsSave = typeof bridge?.saveFileWithPicker === "function";
+
+  let bridgeVersion: number | null = null;
+  try {
+    if (typeof bridge?.getBridgeVersion === "function") {
+      const v = bridge.getBridgeVersion();
+      if (typeof v === "number" && Number.isFinite(v)) bridgeVersion = v;
+    }
+  } catch {
+    // ignore
+  }
+
+  const activeTransport: NativeDownloadDiagnostics["activeTransport"] =
+    hasPlugin ? "plugin" : hasJsSave ? "js-bridge" : "none";
+
+  return {
+    isAndroidRuntime: isAndroidAppRuntime(),
+    hasCapacitor,
+    capacitorPlatform,
+    isNativePlatform,
+    hasReportDownloadPlugin: hasPlugin,
+    hasJsBridge: bridge !== null,
+    hasSaveFileWithPicker: hasPlugin || hasJsSave,
+    hasLegacyPdfPicker: typeof bridge?.savePdfWithPicker === "function",
+    hasSetSystemBars: typeof bridge?.setSystemBars === "function",
+    bridgeVersion,
+    appVersion: getAndroidAppVersion(),
+    notificationsEnabled: null,
+    activeTransport,
+    currentLocation:
+      typeof window !== "undefined" ? window.location.href : "",
+  };
+}
+
+export async function queryNativeDownloadDiagnosticsAsync(): Promise<NativeDownloadDiagnostics> {
+  const base = collectNativeDownloadDiagnostics();
+  if (base.hasReportDownloadPlugin) {
+    try {
+      const info = await ReportDownload.getInfo();
+      return {
+        ...base,
+        appVersion:
+          typeof info?.appVersion === "string" && info.appVersion.trim()
+            ? info.appVersion.trim()
+            : base.appVersion,
+        bridgeVersion:
+          typeof info?.bridgeVersion === "number" &&
+          Number.isFinite(info.bridgeVersion)
+            ? info.bridgeVersion
+            : base.bridgeVersion,
+        hasSaveFileWithPicker:
+          Boolean(info?.hasSaveFileWithPicker) || base.hasSaveFileWithPicker,
+        notificationsEnabled:
+          typeof info?.notificationsEnabled === "boolean"
+            ? info.notificationsEnabled
+            : base.notificationsEnabled,
+      };
+    } catch {
+      // fall back to synchronous diagnostics
+    }
+  }
+  return base;
 }
 
 export function subscribeToNativeBridgeReady(
@@ -129,44 +271,87 @@ export function downloadBlobInBrowser(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
-export function dispatchFileToAndroid(
+export async function dispatchFileToAndroid(
   mode: NativeFileAction,
   base64: string,
   filename: string,
   mimeType: string
 ): Promise<NativeFileResultPayload> {
+  // Prefer the registered @capacitor/core ReportDownload plugin instance.
+  if (isReportDownloadPluginAvailable()) {
+    try {
+      const res =
+        mode === "save"
+          ? await ReportDownload.saveFile({
+              base64Data: base64,
+              filename,
+              mimeType,
+            })
+          : await ReportDownload.shareFile({
+              base64Data: base64,
+              filename,
+              mimeType,
+            });
+      if (res && typeof res.status === "string") {
+        return res;
+      }
+      return {
+        status: "error",
+        message:
+          mode === "save"
+            ? "Android did not return a valid save confirmation."
+            : "Android did not return a valid share confirmation.",
+        filename,
+        notified: false,
+        notificationStatus: "not_required",
+      };
+    } catch (err) {
+      return {
+        status: "error",
+        message:
+          err instanceof Error
+            ? err.message
+            : `Failed to ${mode} file using Android plugin.`,
+        filename,
+        notified: false,
+        notificationStatus: "not_required",
+      };
+    }
+  }
+
+  // Fallback to direct MyExpenseViewNative JavascriptInterface bridge.
   const bridge = getNativeBridge();
   if (!bridge) {
-    return Promise.resolve({
+    return {
       status: "error",
       message:
-        "Please update the MyExpenseView Android app to save files directly to device storage.",
+        "No native download bridge was detected in this APK. Please install the latest MyExpenseView APK (v1.2.0, build 3 or newer).",
       filename,
       notified: false,
       notificationStatus: "not_required",
-    });
+    };
   }
 
   if (mode === "save" && typeof bridge.saveFileWithPicker !== "function") {
-    return Promise.resolve({
+    return {
       status: "error",
       message:
-        "Your installed Android app version does not support native Save As downloads. Please update to the latest APK.",
+        "Your installed Android app version does not support native Save As downloads. Please install the latest MyExpenseView APK (v1.2.0, build 3 or newer).",
       filename,
       notified: false,
       notificationStatus: "not_required",
-    });
+    };
   }
 
   if (mode === "share" && typeof bridge.shareFile !== "function") {
-    return Promise.resolve({
+    return {
       status: "error",
       message:
-        "Your installed Android app version does not support native file sharing. Please update to the latest APK.",
+        "Your installed Android app version does not support native file sharing. Please install the latest MyExpenseView APK (v1.2.0, build 3 or newer).",
       filename,
       notified: false,
       notificationStatus: "not_required",
-    });
+    };
   }
 
   return new Promise((resolve) => {
