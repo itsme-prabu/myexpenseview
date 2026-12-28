@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { usePathname } from "next/navigation";
 import {
   endOfMonth,
   endOfYear,
@@ -42,9 +43,11 @@ import {
 } from "@/lib/exports/excel";
 import {
   dispatchFileToAndroid,
+  getAndroidAppVersion,
   isAndroidAppRuntime,
   isAndroidNativeFileSupported,
   stringToBase64Utf8,
+  subscribeToNativeBridgeReady,
   type NativeFileResultPayload,
 } from "@/lib/exports/native-download";
 import {
@@ -57,6 +60,11 @@ import { cn } from "@/lib/utils";
 
 type ReportType = "monthly" | "yearly" | "custom";
 type ExportFormat = "pdf" | "csv" | "xlsx";
+type BridgeCheckState =
+  | "checking"
+  | "web"
+  | "android-ready"
+  | "android-outdated";
 
 const CSV_MIME_TYPE = "text/csv";
 const FORMAT_LABELS: Record<ExportFormat, string> = {
@@ -75,18 +83,96 @@ export default function ReportsPage() {
   const [fromDate, setFromDate] = useState("2024-10-01");
   const [toDate, setToDate] = useState("2024-10-31");
   const [generatedDateLabel, setGeneratedDateLabel] = useState("");
+  const pathname = usePathname();
   const [exportBusy, setExportBusy] = useState<ExportFormat | null>(null);
   const [exportStatus, setExportStatus] = useState<string>("");
-  const [isAndroidApp, setIsAndroidApp] = useState(false);
-  const [hasNativeFileSave, setHasNativeFileSave] = useState(false);
+  const [bridgeState, setBridgeState] = useState<BridgeCheckState>("checking");
+  const [installedApkVersion, setInstalledApkVersion] = useState<string | null>(
+    null
+  );
   const [apkUpdateDialogFormat, setApkUpdateDialogFormat] =
     useState<ExportFormat | null>(null);
 
+  const evaluateNativeBridge = useCallback(
+    (allowOutdatedResult: boolean): BridgeCheckState => {
+      const inAndroid = isAndroidAppRuntime();
+      if (!inAndroid) {
+        setInstalledApkVersion(null);
+        setBridgeState("web");
+        return "web";
+      }
+
+      const version = getAndroidAppVersion();
+      if (version) setInstalledApkVersion(version);
+
+      if (isAndroidNativeFileSupported()) {
+        setBridgeState("android-ready");
+        return "android-ready";
+      }
+
+      if (allowOutdatedResult) {
+        setBridgeState("android-outdated");
+        return "android-outdated";
+      }
+
+      setBridgeState((prev) =>
+        prev === "android-ready" ? "android-ready" : "checking"
+      );
+      return "checking";
+    },
+    []
+  );
+
   useEffect(() => {
     setGeneratedDateLabel(format(new Date(), "MMM dd, yyyy"));
-    setIsAndroidApp(isAndroidAppRuntime());
-    setHasNativeFileSave(isAndroidNativeFileSupported());
   }, []);
+
+  // Re-check native bridge availability on mount, route navigation, native ready event,
+  // and window focus — waiting briefly before ever declaring an older APK so initialization
+  // races never flash a false "Update required" warning.
+  useEffect(() => {
+    const timers: number[] = [];
+    const initial = evaluateNativeBridge(false);
+
+    if (initial === "checking") {
+      const retryDelays = [150, 450, 950];
+      retryDelays.forEach((delay, idx) => {
+        const isLast = idx === retryDelays.length - 1;
+        timers.push(
+          window.setTimeout(() => {
+            const state = evaluateNativeBridge(isLast);
+            if (state === "android-ready" || state === "web") {
+              timers.forEach((id) => window.clearTimeout(id));
+            }
+          }, delay)
+        );
+      });
+    }
+
+    const unsubscribeReady = subscribeToNativeBridgeReady(() => {
+      evaluateNativeBridge(false);
+    });
+
+    const handleFocus = () => {
+      evaluateNativeBridge(true);
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        evaluateNativeBridge(true);
+      }
+    };
+
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+      unsubscribeReady();
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [pathname, evaluateNativeBridge]);
 
   const [includeSummary, setIncludeSummary] = useState(true);
   const [includeCategories, setIncludeCategories] = useState(true);
@@ -402,18 +488,28 @@ export default function ReportsPage() {
     // Inside the Android app, always re-check live bridge support at click time.
     const inAndroidApp = isAndroidAppRuntime();
     const nativeSaveReady = isAndroidNativeFileSupported();
+    const liveVersion = getAndroidAppVersion();
+    if (liveVersion) setInstalledApkVersion(liveVersion);
+
+    if (inAndroidApp && nativeSaveReady) {
+      setBridgeState("android-ready");
+      if (formatType === "csv") void runCsvExport("save");
+      else if (formatType === "xlsx") void runExcelExport("save");
+      else void runPdfExport("save");
+      return;
+    }
 
     if (inAndroidApp && !nativeSaveReady) {
       // Never fall back to silent WebView blob downloads that claim fake success.
+      setBridgeState("android-outdated");
       setApkUpdateDialogFormat(formatType);
       return;
     }
 
-    const mode: "browser" | "save" =
-      inAndroidApp && nativeSaveReady ? "save" : "browser";
-    if (formatType === "csv") void runCsvExport(mode);
-    else if (formatType === "xlsx") void runExcelExport(mode);
-    else void runPdfExport(mode);
+    setBridgeState("web");
+    if (formatType === "csv") void runCsvExport("browser");
+    else if (formatType === "xlsx") void runExcelExport("browser");
+    else void runPdfExport("browser");
   };
 
   return (
@@ -598,7 +694,7 @@ export default function ReportsPage() {
                     : "Download PDF"}
                 </span>
               </button>
-              {!isAndroidApp && (
+              {bridgeState === "web" && (
                 <button
                   type="button"
                   onClick={() => window.print()}
@@ -611,14 +707,17 @@ export default function ReportsPage() {
               )}
             </div>
           </div>
-          {isAndroidApp && !hasNativeFileSave && (
+          {bridgeState === "android-outdated" && (
             <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-foreground">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
               <p className="leading-relaxed">
                 <strong>Update required for Android downloads:</strong> Please
-                install the latest MyExpenseView APK to save PDF, CSV, and Excel
-                reports directly to your chosen folder with system download
-                notifications.
+                install the latest MyExpenseView APK (v1.1.0, build 2 or newer)
+                to save PDF, CSV, and Excel reports directly to your chosen
+                folder with system download notifications.
+                {installedApkVersion
+                  ? ` Detected APK version: ${installedApkVersion}.`
+                  : " Detected older APK without native download bridge."}
               </p>
             </div>
           )}
@@ -976,10 +1075,14 @@ export default function ReportsPage() {
               </Dialog.Close>
             </div>
             <p className="mt-3 rounded-xl border border-border bg-surface-muted p-3 text-xs leading-relaxed text-foreground">
-              Please build and install the latest MyExpenseView APK to choose a
-              save folder, rename files, and receive download completion
-              notifications. In the meantime, you can also download reports from
-              the website in a browser.
+              Please build and install the latest MyExpenseView APK (v1.1.0,
+              build 2 or newer) to choose a save folder, rename files, and
+              receive download completion notifications.
+              {installedApkVersion
+                ? ` Currently detected APK version: ${installedApkVersion}.`
+                : " No native download bridge was detected in this APK."}{" "}
+              In the meantime, you can also download reports from the website in
+              a browser.
             </p>
             <div className="mt-4 flex justify-end">
               <Dialog.Close asChild>

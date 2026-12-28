@@ -7,6 +7,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
@@ -33,6 +34,7 @@ import androidx.core.content.FileProvider;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
@@ -57,6 +59,8 @@ public class MainActivity extends BridgeActivity {
     private String navBarHex = DEFAULT_NAV_BG;
     private String darkFallbackNavHex = DEFAULT_DARK_FALLBACK_NAV;
     private boolean isDarkTheme = DEFAULT_IS_DARK;
+    private boolean nativeBridgeAttached = false;
+    private boolean webViewListenerAdded = false;
 
     // Pending file save via Android Storage Access Framework (PDF, CSV, Excel — no broad storage permission required).
     private byte[] pendingFileBytes = null;
@@ -70,6 +74,82 @@ public class MainActivity extends BridgeActivity {
     private String pendingNotifFilename = null;
     private String pendingNotifMimeType = null;
     private ActivityResultLauncher<String> notificationPermissionLauncher;
+
+    @Override
+    protected void load() {
+        // Attach MyExpenseViewNative BEFORE super.load() calls bridgeBuilder.create() -> webView.loadUrl().
+        // Per Android WebView contract, addJavascriptInterface only becomes visible in JS for loads
+        // started after registration, so registering after super.onCreate() misses the initial page load.
+        View candidate = findViewById(com.getcapacitor.android.R.id.webview);
+        if (candidate instanceof WebView) {
+            attachNativeBridge((WebView) candidate);
+        }
+
+        if (!webViewListenerAdded) {
+            webViewListenerAdded = true;
+            bridgeBuilder.addWebViewListener(new WebViewListener() {
+                @Override
+                public void onPageLoaded(WebView webView) {
+                    notifyNativeBridgeReady(webView);
+                }
+
+                @Override
+                public void onPageCommitVisible(WebView view, String url) {
+                    notifyNativeBridgeReady(view);
+                }
+            });
+        }
+
+        super.load();
+    }
+
+    private void attachNativeBridge(WebView webView) {
+        if (webView == null) return;
+
+        // Persist Supabase SSR auth cookies across routes and app restarts.
+        CookieManager cookieManager = CookieManager.getInstance();
+        cookieManager.setAcceptCookie(true);
+        cookieManager.setAcceptThirdPartyCookies(webView, true);
+
+        if (!nativeBridgeAttached) {
+            nativeBridgeAttached = true;
+            webView.addJavascriptInterface(new SystemBarBridge(webView), "MyExpenseViewNative");
+        }
+    }
+
+    private void notifyNativeBridgeReady(WebView webView) {
+        if (webView == null) return;
+        runOnUiThread(() -> {
+            try {
+                JSONObject detail = new JSONObject();
+                detail.put("bridgeVersion", 2);
+                detail.put("appVersion", readAppVersionLabel());
+                detail.put("hasSaveFileWithPicker", true);
+                String js = "window.dispatchEvent(new CustomEvent('mev-native-ready',{detail:" + detail.toString() + "}));";
+                webView.evaluateJavascript(js, null);
+            } catch (Exception ignored) {
+                // ignore JS dispatch failures
+            }
+        });
+    }
+
+    private String readAppVersionLabel() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            String versionName = info.versionName != null ? info.versionName : "unknown";
+            long versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? info.getLongVersionCode()
+                : getLegacyVersionCode(info);
+            return versionName + " (" + versionCode + ")";
+        } catch (Exception ignored) {
+            return "unknown";
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static long getLegacyVersionCode(PackageInfo info) {
+        return info.versionCode;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -207,13 +287,8 @@ public class MainActivity extends BridgeActivity {
         if (this.bridge != null && this.bridge.getWebView() != null) {
             WebView webView = this.bridge.getWebView();
 
-            // Persist Supabase SSR auth cookies across routes and app restarts.
-            CookieManager cookieManager = CookieManager.getInstance();
-            cookieManager.setAcceptCookie(true);
-            cookieManager.setAcceptThirdPartyCookies(webView, true);
-
-            // Expose trusted bridge for dynamic system bar theming and PDF save/share.
-            webView.addJavascriptInterface(new SystemBarBridge(webView), "MyExpenseViewNative");
+            // Safety net in case load() was bypassed; idempotent via nativeBridgeAttached flag.
+            attachNativeBridge(webView);
 
             // Navigate back through app history instead of closing immediately.
             getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -543,6 +618,16 @@ public class MainActivity extends BridgeActivity {
                 host.endsWith(".myexpenseview.vercel.app") ||
                 host.equals("localhost")
             );
+        }
+
+        @JavascriptInterface
+        public int getBridgeVersion() {
+            return 2;
+        }
+
+        @JavascriptInterface
+        public String getAppVersion() {
+            return readAppVersionLabel();
         }
 
         @JavascriptInterface

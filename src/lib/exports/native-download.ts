@@ -15,6 +15,8 @@ export interface NativeFileResultPayload {
 }
 
 interface NativeDownloadBridge {
+  getBridgeVersion?: () => number;
+  getAppVersion?: () => string;
   saveFileWithPicker?: (
     base64Data: string,
     filename: string,
@@ -73,6 +75,30 @@ export function isAndroidNativeFileSupported(): boolean {
 export function isAndroidNativeShareSupported(): boolean {
   const bridge = getNativeBridge();
   return typeof bridge?.shareFile === "function";
+}
+
+export function getAndroidAppVersion(): string | null {
+  const bridge = getNativeBridge();
+  if (typeof bridge?.getAppVersion === "function") {
+    try {
+      const value = bridge.getAppVersion();
+      return typeof value === "string" && value.trim().length > 0
+        ? value.trim()
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function subscribeToNativeBridgeReady(
+  listener: () => void
+): () => void {
+  if (typeof window === "undefined") return () => {};
+  const handler = () => listener();
+  window.addEventListener("mev-native-ready", handler);
+  return () => window.removeEventListener("mev-native-ready", handler);
 }
 
 export function bytesToBase64(input: ArrayBuffer | Uint8Array): string {
