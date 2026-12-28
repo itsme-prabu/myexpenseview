@@ -57,6 +57,7 @@ interface DashboardStateContextValue {
   setActiveMonthKey: (key: string) => void;
   categories: CategoryMeta[];
   allTransactions: TransactionRecord[];
+  allBudgets: BudgetItem[];
   activeDataset: DashboardMonthDataset;
   budgetsForMonth: BudgetItem[];
   overallBudgetLimit: number;
@@ -981,6 +982,7 @@ export function DashboardStateProvider({
       setActiveMonthKey,
       categories,
       allTransactions,
+      allBudgets: budgets,
       activeDataset,
       budgetsForMonth,
       overallBudgetLimit,
@@ -1009,6 +1011,7 @@ export function DashboardStateProvider({
       activeMonthKey,
       categories,
       allTransactions,
+      budgets,
       activeDataset,
       budgetsForMonth,
       overallBudgetLimit,

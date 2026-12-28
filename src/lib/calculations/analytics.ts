@@ -1,14 +1,32 @@
 import {
+  addDays,
   differenceInCalendarDays,
+  endOfMonth,
   format,
+  isValid,
   parseISO,
+  startOfMonth,
   startOfWeek,
   subDays,
+  subMonths,
 } from "date-fns";
 import type { PaymentMethod, TransactionRecord } from "@/types/finance";
+import { calculateDashboardSummary } from "@/lib/calculations/dashboard";
 import { formatINR } from "@/lib/formatting/currency";
 
 export type SpendingGranularity = "daily" | "weekly" | "monthly";
+export type AnalyticsPeriodMode = "daily" | "weekly" | "monthly" | "custom";
+
+export interface DateRange {
+  fromDate: string;
+  toDate: string;
+}
+
+export interface ComparisonPoint {
+  label: string;
+  income: number;
+  expenses: number;
+}
 
 export interface PeriodPoint {
   label: string;
@@ -32,7 +50,29 @@ export interface AnalyticsSummary {
   daysInRange: number;
   highestCategory: { name: string; amount: number; color: string } | null;
   prevPeriodExpense: number;
+  prevPeriodLabel: string;
   expenseChangePercent: number | null;
+}
+
+export function isValidDateString(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  return isValid(parseISO(value));
+}
+
+export function validateDateRange(
+  fromDate: string,
+  toDate: string
+): string | null {
+  if (!fromDate || !toDate) {
+    return "Please select both a start date and an end date.";
+  }
+  if (!isValidDateString(fromDate) || !isValidDateString(toDate)) {
+    return "Please enter valid dates in YYYY-MM-DD format.";
+  }
+  if (fromDate > toDate) {
+    return "Start date cannot be after the end date.";
+  }
+  return null;
 }
 
 export function filterTransactionsByRange(
@@ -40,105 +80,287 @@ export function filterTransactionsByRange(
   fromDate: string,
   toDate: string
 ): TransactionRecord[] {
+  if (fromDate && toDate && fromDate > toDate) return [];
   return transactions.filter((tx) => {
-    if (fromDate && tx.date < fromDate) return false;
-    if (toDate && tx.date > toDate) return false;
+    const txDate = tx.date.slice(0, 10);
+    if (fromDate && txDate < fromDate) return false;
+    if (toDate && txDate > toDate) return false;
     return true;
   });
+}
+
+export function getPreviousPeriodRange(
+  fromDate: string,
+  toDate: string,
+  mode: AnalyticsPeriodMode = "custom"
+): DateRange | null {
+  if (!isValidDateString(fromDate) || !isValidDateString(toDate)) return null;
+  const start = parseISO(fromDate);
+  const end = parseISO(toDate);
+  if (start > end) return null;
+
+  if (mode === "daily") {
+    const prev = format(subDays(start, 1), "yyyy-MM-dd");
+    return { fromDate: prev, toDate: prev };
+  }
+
+  if (mode === "weekly") {
+    return {
+      fromDate: format(subDays(start, 7), "yyyy-MM-dd"),
+      toDate: format(subDays(end, 7), "yyyy-MM-dd"),
+    };
+  }
+
+  if (mode === "monthly") {
+    const prevMonth = subMonths(start, 1);
+    return {
+      fromDate: format(startOfMonth(prevMonth), "yyyy-MM-dd"),
+      toDate: format(endOfMonth(prevMonth), "yyyy-MM-dd"),
+    };
+  }
+
+  const daysInRange = Math.max(1, differenceInCalendarDays(end, start) + 1);
+  return {
+    fromDate: format(subDays(start, daysInRange), "yyyy-MM-dd"),
+    toDate: format(subDays(start, 1), "yyyy-MM-dd"),
+  };
+}
+
+export function formatShortRangeLabel(fromDate: string, toDate: string): string {
+  if (!isValidDateString(fromDate) || !isValidDateString(toDate)) return "";
+  const start = parseISO(fromDate);
+  const end = parseISO(toDate);
+  if (fromDate === toDate) return format(start, "MMM d, yyyy");
+  if (start.getFullYear() === end.getFullYear()) {
+    if (start.getMonth() === end.getMonth()) {
+      return `${format(start, "MMM d")} – ${format(end, "d, yyyy")}`;
+    }
+    return `${format(start, "MMM d")} – ${format(end, "MMM d, yyyy")}`;
+  }
+  return `${format(start, "MMM d, yyyy")} – ${format(end, "MMM d, yyyy")}`;
 }
 
 export function computeAnalyticsSummary(
   allTransactions: TransactionRecord[],
   fromDate: string,
-  toDate: string
+  toDate: string,
+  periodMode: AnalyticsPeriodMode = "custom"
 ): AnalyticsSummary {
   const inRange = filterTransactionsByRange(allTransactions, fromDate, toDate);
-  let totalIncome = 0;
-  let totalExpenses = 0;
-  let recordedSavings = 0;
+  // Reuse Dashboard's summary helper so calculations stay identical across pages.
+  const baseSummary = calculateDashboardSummary(inRange, 0);
+
   const catTotals = new Map<string, { name: string; amount: number; color: string }>();
-
   for (const tx of inRange) {
-    if (tx.type === "income") {
-      totalIncome += tx.amount;
-    } else if (tx.type === "expense") {
-      totalExpenses += tx.amount;
-      const existing = catTotals.get(tx.categoryName);
-      if (existing) {
-        existing.amount += tx.amount;
-      } else {
-        catTotals.set(tx.categoryName, {
-          name: tx.categoryName,
-          amount: tx.amount,
-          color: tx.categoryColor,
-        });
-      }
-    } else if (tx.type === "savings") {
-      recordedSavings += tx.amount;
+    if (tx.type !== "expense") continue;
+    const existing = catTotals.get(tx.categoryName);
+    if (existing) {
+      existing.amount += tx.amount;
+    } else {
+      catTotals.set(tx.categoryName, {
+        name: tx.categoryName,
+        amount: tx.amount,
+        color: tx.categoryColor,
+      });
     }
   }
 
-  const netBalance = totalIncome - totalExpenses;
-  const savingsRate =
-    totalIncome > 0 ? Math.round((netBalance / totalIncome) * 100) : 0;
-
-  let daysInRange = 30;
-  if (fromDate && toDate) {
-    try {
-      daysInRange = Math.max(
-        1,
-        differenceInCalendarDays(parseISO(toDate), parseISO(fromDate)) + 1
-      );
-    } catch {
-      daysInRange = 30;
-    }
+  let daysInRange = 1;
+  if (isValidDateString(fromDate) && isValidDateString(toDate) && fromDate <= toDate) {
+    daysInRange = Math.max(
+      1,
+      differenceInCalendarDays(parseISO(toDate), parseISO(fromDate)) + 1
+    );
   }
 
-  const avgDailyExpense = totalExpenses / daysInRange;
+  const avgDailyExpense = baseSummary.totalExpenses / daysInRange;
   const highestCategory =
     Array.from(catTotals.values()).sort((a, b) => b.amount - a.amount)[0] ??
     null;
 
-  // Equal-length previous period comparison
+  // Previous period comparison tailored to the active filter mode
   let prevPeriodExpense = 0;
+  let prevPeriodLabel = "No prior data";
   let expenseChangePercent: number | null = null;
-  if (fromDate && toDate) {
-    try {
-      const prevEnd = format(subDays(parseISO(fromDate), 1), "yyyy-MM-dd");
-      const prevStart = format(
-        subDays(parseISO(fromDate), daysInRange),
-        "yyyy-MM-dd"
-      );
-      const prevTx = filterTransactionsByRange(
-        allTransactions,
-        prevStart,
-        prevEnd
-      );
-      prevPeriodExpense = prevTx
-        .filter((t) => t.type === "expense")
-        .reduce((acc, t) => acc + t.amount, 0);
+  const prevRange = getPreviousPeriodRange(fromDate, toDate, periodMode);
+  if (prevRange) {
+    prevPeriodLabel = formatShortRangeLabel(prevRange.fromDate, prevRange.toDate);
+    const prevTx = filterTransactionsByRange(
+      allTransactions,
+      prevRange.fromDate,
+      prevRange.toDate
+    );
+    prevPeriodExpense = prevTx
+      .filter((t) => t.type === "expense")
+      .reduce((acc, t) => acc + t.amount, 0);
 
-      if (prevPeriodExpense > 0) {
-        expenseChangePercent = Math.round(
-          ((totalExpenses - prevPeriodExpense) / prevPeriodExpense) * 100
-        );
-      }
-    } catch {
-      expenseChangePercent = null;
+    if (prevPeriodExpense > 0) {
+      expenseChangePercent = Math.round(
+        ((baseSummary.totalExpenses - prevPeriodExpense) / prevPeriodExpense) *
+          100
+      );
     }
   }
 
   return {
-    totalIncome,
-    totalExpenses,
-    recordedSavings,
-    netBalance,
-    savingsRate,
+    totalIncome: baseSummary.totalIncome,
+    totalExpenses: baseSummary.totalExpenses,
+    recordedSavings: baseSummary.recordedSavings,
+    netBalance: baseSummary.currentBalance,
+    savingsRate: baseSummary.savingsRate,
     avgDailyExpense,
     daysInRange,
     highestCategory,
     prevPeriodExpense,
+    prevPeriodLabel,
     expenseChangePercent,
+  };
+}
+
+export function buildIncomeExpenseComparison(
+  allTransactions: TransactionRecord[],
+  fromDate: string,
+  toDate: string,
+  periodMode: AnalyticsPeriodMode
+): { title: string; subtitle: string; points: ComparisonPoint[] } {
+  if (!isValidDateString(fromDate) || !isValidDateString(toDate) || fromDate > toDate) {
+    return {
+      title: "Income vs Expenses",
+      subtitle: "Select a valid range to compare cashflow",
+      points: [],
+    };
+  }
+
+  const start = parseISO(fromDate);
+  const end = parseISO(toDate);
+
+  if (periodMode === "daily") {
+    const windowStart = subDays(start, 6);
+    const buckets: { key: string; label: string; income: number; expenses: number }[] = [];
+    for (let i = 0; i < 7; i += 1) {
+      const dt = addDays(windowStart, i);
+      buckets.push({
+        key: format(dt, "yyyy-MM-dd"),
+        label: format(dt, "MMM d"),
+        income: 0,
+        expenses: 0,
+      });
+    }
+    const map = new Map(buckets.map((b) => [b.key, b]));
+    for (const tx of allTransactions) {
+      const bucket = map.get(tx.date.slice(0, 10));
+      if (!bucket) continue;
+      if (tx.type === "income") bucket.income += tx.amount;
+      else if (tx.type === "expense") bucket.expenses += tx.amount;
+    }
+    return {
+      title: "Income vs Expenses (7 Days)",
+      subtitle: `Daily cashflow ending ${format(start, "MMM d, yyyy")}`,
+      points: buckets.map(({ label, income, expenses }) => ({
+        label,
+        income,
+        expenses,
+      })),
+    };
+  }
+
+  if (periodMode === "weekly") {
+    const buckets: { key: string; label: string; income: number; expenses: number }[] = [];
+    for (let dt = start; dt <= end; dt = addDays(dt, 1)) {
+      buckets.push({
+        key: format(dt, "yyyy-MM-dd"),
+        label: format(dt, "EEE d"),
+        income: 0,
+        expenses: 0,
+      });
+    }
+    const map = new Map(buckets.map((b) => [b.key, b]));
+    for (const tx of allTransactions) {
+      const bucket = map.get(tx.date.slice(0, 10));
+      if (!bucket) continue;
+      if (tx.type === "income") bucket.income += tx.amount;
+      else if (tx.type === "expense") bucket.expenses += tx.amount;
+    }
+    return {
+      title: "Income vs Expenses (Weekly)",
+      subtitle: formatShortRangeLabel(fromDate, toDate),
+      points: buckets.map(({ label, income, expenses }) => ({
+        label,
+        income,
+        expenses,
+      })),
+    };
+  }
+
+  if (periodMode === "monthly") {
+    const buckets: { key: string; label: string; income: number; expenses: number }[] = [];
+    for (let i = 5; i >= 0; i -= 1) {
+      const dt = subMonths(start, i);
+      buckets.push({
+        key: format(dt, "yyyy-MM"),
+        label: format(dt, "MMM yy"),
+        income: 0,
+        expenses: 0,
+      });
+    }
+    const map = new Map(buckets.map((b) => [b.key, b]));
+    for (const tx of allTransactions) {
+      const bucket = map.get(tx.date.slice(0, 7));
+      if (!bucket) continue;
+      if (tx.type === "income") bucket.income += tx.amount;
+      else if (tx.type === "expense") bucket.expenses += tx.amount;
+    }
+    return {
+      title: "Income vs Expenses (6 Months)",
+      subtitle: `Monthly trajectory through ${format(start, "MMMM yyyy")}`,
+      points: buckets.map(({ label, income, expenses }) => ({
+        label,
+        income,
+        expenses,
+      })),
+    };
+  }
+
+  // Custom date range: pick appropriate bucket granularity automatically
+  const spanDays = Math.max(1, differenceInCalendarDays(end, start) + 1);
+  const inRange = filterTransactionsByRange(allTransactions, fromDate, toDate);
+  const buckets = new Map<string, { sortKey: string; label: string; income: number; expenses: number }>();
+
+  for (const tx of inRange) {
+    if (tx.type !== "income" && tx.type !== "expense") continue;
+    const txDate = tx.date.slice(0, 10);
+    if (!isValidDateString(txDate)) continue;
+    const dt = parseISO(txDate);
+    let sortKey = txDate;
+    let label = format(dt, "MMM d");
+    if (spanDays > 92) {
+      sortKey = format(dt, "yyyy-MM");
+      label = format(dt, "MMM yy");
+    } else if (spanDays > 14) {
+      const wk = startOfWeek(dt, { weekStartsOn: 1 });
+      sortKey = format(wk, "yyyy-MM-dd");
+      label = `Wk ${format(wk, "MMM d")}`;
+    }
+    const existing = buckets.get(sortKey);
+    if (existing) {
+      if (tx.type === "income") existing.income += tx.amount;
+      else existing.expenses += tx.amount;
+    } else {
+      buckets.set(sortKey, {
+        sortKey,
+        label,
+        income: tx.type === "income" ? tx.amount : 0,
+        expenses: tx.type === "expense" ? tx.amount : 0,
+      });
+    }
+  }
+
+  return {
+    title: "Income vs Expenses (Custom Range)",
+    subtitle: formatShortRangeLabel(fromDate, toDate),
+    points: Array.from(buckets.values())
+      .sort((a, b) => (a.sortKey < b.sortKey ? -1 : 1))
+      .map(({ label, income, expenses }) => ({ label, income, expenses })),
   };
 }
 
@@ -212,7 +434,8 @@ export function generateFactualObservations(
   inRange: TransactionRecord[],
   allTransactions: TransactionRecord[],
   fromDate: string,
-  toDate: string
+  toDate: string,
+  periodMode: AnalyticsPeriodMode = "custom"
 ): string[] {
   const observations: string[] = [];
   const expenses = inRange.filter((t) => t.type === "expense");
@@ -251,61 +474,52 @@ export function generateFactualObservations(
     );
   }
 
-  // Previous equal-length period category shift
-  if (fromDate && toDate) {
-    try {
-      const days = Math.max(
-        1,
-        differenceInCalendarDays(parseISO(toDate), parseISO(fromDate)) + 1
-      );
-      const prevEnd = format(subDays(parseISO(fromDate), 1), "yyyy-MM-dd");
-      const prevStart = format(subDays(parseISO(fromDate), days), "yyyy-MM-dd");
-      const prevExpenses = filterTransactionsByRange(
-        allTransactions,
-        prevStart,
-        prevEnd
-      ).filter((t) => t.type === "expense");
+  // Previous period category shift matching the active period mode
+  const prevRange = getPreviousPeriodRange(fromDate, toDate, periodMode);
+  if (prevRange) {
+    const prevExpenses = filterTransactionsByRange(
+      allTransactions,
+      prevRange.fromDate,
+      prevRange.toDate
+    ).filter((t) => t.type === "expense");
 
-      if (prevExpenses.length > 0) {
-        const currentByCat = new Map<string, number>();
-        const prevByCat = new Map<string, number>();
-        for (const tx of expenses) {
-          currentByCat.set(
-            tx.categoryName,
-            (currentByCat.get(tx.categoryName) ?? 0) + tx.amount
-          );
-        }
-        for (const tx of prevExpenses) {
-          prevByCat.set(
-            tx.categoryName,
-            (prevByCat.get(tx.categoryName) ?? 0) + tx.amount
-          );
-        }
+    if (prevExpenses.length > 0) {
+      const currentByCat = new Map<string, number>();
+      const prevByCat = new Map<string, number>();
+      for (const tx of expenses) {
+        currentByCat.set(
+          tx.categoryName,
+          (currentByCat.get(tx.categoryName) ?? 0) + tx.amount
+        );
+      }
+      for (const tx of prevExpenses) {
+        prevByCat.set(
+          tx.categoryName,
+          (prevByCat.get(tx.categoryName) ?? 0) + tx.amount
+        );
+      }
 
-        let biggestShift: { name: string; diff: number; pct: number } | null =
-          null;
-        for (const [name, currAmt] of currentByCat.entries()) {
-          const prevAmt = prevByCat.get(name) ?? 0;
-          if (prevAmt === 0) continue;
-          const diff = currAmt - prevAmt;
-          const pct = Math.round((diff / prevAmt) * 100);
-          if (
-            !biggestShift ||
-            Math.abs(diff) > Math.abs(biggestShift.diff)
-          ) {
-            biggestShift = { name, diff, pct };
-          }
-        }
-
-        if (biggestShift && biggestShift.diff !== 0) {
-          const direction = biggestShift.diff > 0 ? "increased" : "decreased";
-          observations.push(
-            `${biggestShift.name} spending ${direction} by ${formatINR(Math.abs(biggestShift.diff))} (${biggestShift.pct > 0 ? "+" : ""}${biggestShift.pct}%) compared with the previous period.`
-          );
+      let biggestShift: { name: string; diff: number; pct: number } | null =
+        null;
+      for (const [name, currAmt] of currentByCat.entries()) {
+        const prevAmt = prevByCat.get(name) ?? 0;
+        if (prevAmt === 0) continue;
+        const diff = currAmt - prevAmt;
+        const pct = Math.round((diff / prevAmt) * 100);
+        if (
+          !biggestShift ||
+          Math.abs(diff) > Math.abs(biggestShift.diff)
+        ) {
+          biggestShift = { name, diff, pct };
         }
       }
-    } catch {
-      // skip comparison if dates invalid
+
+      if (biggestShift && biggestShift.diff !== 0) {
+        const direction = biggestShift.diff > 0 ? "increased" : "decreased";
+        observations.push(
+          `${biggestShift.name} spending ${direction} by ${formatINR(Math.abs(biggestShift.diff))} (${biggestShift.pct > 0 ? "+" : ""}${biggestShift.pct}%) compared with ${formatShortRangeLabel(prevRange.fromDate, prevRange.toDate)}.`
+        );
+      }
     }
   }
 

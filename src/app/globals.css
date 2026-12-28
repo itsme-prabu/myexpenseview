@@ -24,6 +24,11 @@
 
 :root,
 [data-theme="lavender-blue"] {
+  --mev-safe-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+  --mev-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
+  --mev-safe-left: max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
+  --mev-safe-right: max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px));
+
   --bg-app: #eef1fb;
   --bg-card: #ffffff;
   --bg-card-muted: #f5f7fd;

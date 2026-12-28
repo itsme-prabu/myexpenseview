@@ -15,7 +15,7 @@ export function AuthCardShell({
   const configured = isSupabaseConfigured();
 
   return (
-    <div className="min-h-screen w-full bg-background flex items-center justify-center p-4 sm:p-6">
+    <div className="min-h-screen w-full bg-background flex items-center justify-center pt-[max(1rem,var(--mev-safe-top))] pb-[max(1rem,var(--mev-safe-bottom))] pl-[max(1rem,var(--mev-safe-left))] pr-[max(1rem,var(--mev-safe-right))] sm:p-6">
       <div className="mev-card w-full max-w-4xl overflow-hidden rounded-3xl grid grid-cols-1 lg:grid-cols-12">
         {/* Left brand panel */}
         <div className="mev-sidebar relative hidden flex-col justify-between p-8 lg:col-span-5 lg:flex">

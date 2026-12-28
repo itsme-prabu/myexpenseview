@@ -17,7 +17,7 @@ const config: CapacitorConfig = {
   },
   android: {
     allowMixedContent: false,
-    backgroundColor: "#132660",
+    backgroundColor: "#EEF1FB",
   },
   plugins: {
     SplashScreen: {
@@ -32,9 +32,14 @@ const config: CapacitorConfig = {
       splashImmersive: true,
     },
     StatusBar: {
-      overlaysWebView: false,
-      style: "DARK",
-      backgroundColor: "#132660",
+      overlaysWebView: true,
+      style: "LIGHT",
+      backgroundColor: "#EEF1FB",
+    },
+    SystemBars: {
+      insetsHandling: "css",
+      initialViewportFitValueHint: "cover",
+      style: "LIGHT",
     },
   },
 };

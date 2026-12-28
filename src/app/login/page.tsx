@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
@@ -12,8 +12,22 @@ import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { loginSchema, type LoginValues } from "@/lib/validation/auth";
 
-export default function LoginPage() {
+function getSafeNextPath(rawNext: string | null): string {
+  if (rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//")) {
+    return rawNext;
+  }
+  return "/dashboard";
+}
+
+function LoginForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const rawNext = searchParams.get("next");
+  const nextPath = getSafeNextPath(rawNext);
+  const signupHref =
+    nextPath !== "/dashboard"
+      ? `/signup?next=${encodeURIComponent(nextPath)}`
+      : "/signup";
   const configured = isSupabaseConfigured();
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -46,7 +60,7 @@ export default function LoginPage() {
     }
 
     toast.success("Welcome back to MyExpenseView!");
-    router.push("/dashboard");
+    router.push(nextPath);
     router.refresh();
   };
 
@@ -140,7 +154,7 @@ export default function LoginPage() {
         <p className="text-center text-xs text-muted">
           New to MyExpenseView?{" "}
           <Link
-            href="/signup"
+            href={signupHref}
             className="font-bold text-accent hover:underline"
           >
             Create an account
@@ -148,5 +162,24 @@ export default function LoginPage() {
         </p>
       </form>
     </AuthCardShell>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <AuthCardShell
+          title="Welcome back"
+          subtitle="Sign in to sync your expenses, budgets, and friends across devices."
+        >
+          <div className="flex items-center justify-center py-10">
+            <Loader2 className="h-6 w-6 animate-spin text-accent" />
+          </div>
+        </AuthCardShell>
+      }
+    >
+      <LoginForm />
+    </Suspense>
   );
 }

@@ -160,7 +160,7 @@ export default function ProfilePage() {
     toast.success("Profile picture removed.");
   };
 
-  const initials = (profile?.display_name || user?.email || "PR")
+  const initials = (profile?.display_name || user?.email || "John")
     .slice(0, 2)
     .toUpperCase();
 
@@ -185,44 +185,56 @@ export default function ProfilePage() {
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Link
-                href="/login"
-                className="mev-cta inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-bold"
+                href="/login?next=/profile"
+                className="mev-cta inline-flex h-10 items-center gap-1.5 rounded-full px-5 text-xs font-bold"
               >
                 <LogIn className="h-3.5 w-3.5" />
-                Open Login Page
+                Login
               </Link>
               <Link
-                href="/signup"
-                className="inline-flex h-9 items-center rounded-full border border-border bg-surface px-4 text-xs font-semibold text-foreground hover:bg-surface-muted"
+                href="/signup?next=/profile"
+                className="inline-flex h-10 items-center rounded-full border border-border bg-surface px-5 text-xs font-semibold text-foreground hover:bg-surface-muted"
               >
-                Open Sign Up Page
+                Sign Up
               </Link>
             </div>
           </div>
         )}
 
+        {configured && loading && (
+          <div className="mev-card rounded-3xl p-8 text-center">
+            <Loader2 className="mx-auto h-7 w-7 animate-spin text-accent" />
+            <p className="mt-3 text-sm font-medium text-muted">
+              Checking your account session…
+            </p>
+          </div>
+        )}
+
         {configured && !loading && !user && (
           <div className="mev-card rounded-3xl p-8 text-center">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-accent-soft text-accent">
+              <LogIn className="h-6 w-6" />
+            </div>
             <h2 className="text-xl font-extrabold text-foreground">
-              Sign in to edit your profile
+              Please log in to access your profile
             </h2>
-            <p className="mt-1.5 text-sm text-muted">
-              Your display name, unique @username, avatar, and theme sync across
-              every device once signed in.
+            <p className="mx-auto mt-2 max-w-md text-sm text-muted">
+              Log in or create an account to view and edit your profile details,
+              unique @username, avatar, currency, and synced theme preferences.
             </p>
-            <div className="mt-5 flex justify-center gap-3">
+            <div className="mt-6 flex flex-wrap justify-center gap-3">
               <Link
-                href="/login"
-                className="mev-cta inline-flex h-10 items-center gap-2 rounded-full px-5 text-sm font-bold"
+                href="/login?next=/profile"
+                className="mev-cta inline-flex h-11 min-w-[132px] items-center justify-center gap-2 rounded-full px-6 text-sm font-bold"
               >
                 <LogIn className="h-4 w-4" />
-                Sign In
+                Login
               </Link>
               <Link
-                href="/signup"
-                className="inline-flex h-10 items-center rounded-full border border-border px-5 text-sm font-semibold text-foreground hover:bg-surface-muted"
+                href="/signup?next=/profile"
+                className="mev-btn inline-flex h-11 min-w-[132px] items-center justify-center rounded-full border border-border bg-surface px-6 text-sm font-semibold text-foreground hover:bg-surface-muted"
               >
-                Create Account
+                Sign Up
               </Link>
             </div>
           </div>
@@ -271,7 +283,7 @@ export default function ProfilePage() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-xl font-extrabold text-foreground">
-                      {profile?.display_name || "Prabu (Preview)"}
+                      {profile?.display_name || "John (Preview)"}
                     </h2>
                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                       <ShieldCheck className="h-3 w-3" />
@@ -279,7 +291,7 @@ export default function ProfilePage() {
                     </span>
                   </div>
                   <p className="mt-0.5 text-sm text-muted">
-                    @{profile?.username || "prabu"} •{" "}
+                    @{profile?.username || "john"} •{" "}
                     {user?.email || "Connect Supabase to link your email"}
                   </p>
                   {user && profile?.avatar_url && (

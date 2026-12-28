@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CheckCircle2, Eye, EyeOff, Loader2 } from "lucide-react";
@@ -12,8 +12,21 @@ import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { signupSchema, type SignupValues } from "@/lib/validation/auth";
 
-export default function SignupPage() {
+function getSafeNextPath(rawNext: string | null): string {
+  if (rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//")) {
+    return rawNext;
+  }
+  return "/dashboard";
+}
+
+function SignupForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const nextPath = getSafeNextPath(searchParams.get("next"));
+  const loginHref =
+    nextPath !== "/dashboard"
+      ? `/login?next=${encodeURIComponent(nextPath)}`
+      : "/login";
   const configured = isSupabaseConfigured();
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -63,7 +76,7 @@ export default function SignupPage() {
       email: values.email,
       password: values.password,
       options: {
-        emailRedirectTo: `${origin}/auth/callback?next=/dashboard`,
+        emailRedirectTo: `${origin}/auth/callback?next=${encodeURIComponent(nextPath)}`,
         data: {
           display_name: values.displayName,
           username: values.username,
@@ -78,7 +91,7 @@ export default function SignupPage() {
 
     if (data.session) {
       toast.success("Account created! Welcome to MyExpenseView.");
-      router.push("/dashboard");
+      router.push(nextPath);
       router.refresh();
     } else {
       setEmailSent(true);
@@ -102,7 +115,7 @@ export default function SignupPage() {
             then sign in to access your personal MyExpenseView dashboard.
           </p>
           <Link
-            href="/login"
+            href={loginHref}
             className="mev-cta inline-flex h-10 items-center justify-center rounded-xl px-5 text-xs font-bold"
           >
             Go to Login
@@ -266,11 +279,30 @@ export default function SignupPage() {
 
         <p className="text-center text-xs text-muted">
           Already have an account?{" "}
-          <Link href="/login" className="font-bold text-accent hover:underline">
+          <Link href={loginHref} className="font-bold text-accent hover:underline">
             Sign in
           </Link>
         </p>
       </form>
     </AuthCardShell>
+  );
+}
+
+export default function SignupPage() {
+  return (
+    <Suspense
+      fallback={
+        <AuthCardShell
+          title="Create your account"
+          subtitle="Set up your personal finance workspace with a unique @username."
+        >
+          <div className="flex items-center justify-center py-10">
+            <Loader2 className="h-6 w-6 animate-spin text-accent" />
+          </div>
+        </AuthCardShell>
+      }
+    >
+      <SignupForm />
+    </Suspense>
   );
 }

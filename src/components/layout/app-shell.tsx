@@ -8,12 +8,14 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
   Calendar,
   ChevronDown,
+  LogIn,
   LogOut,
   MoreHorizontal,
   Palette,
   Plus,
   Settings,
   UserCircle,
+  UserPlus,
   X,
 } from "lucide-react";
 import { BrandLogo } from "@/components/layout/brand-logo";
@@ -41,7 +43,7 @@ export function AppShell({
   const [moreOpen, setMoreOpen] = useState(false);
   const { months, activeMonthKey, setActiveMonthKey, activeDataset, openQuickAdd } =
     useDashboardState();
-  const { user, profile, configured, signOut } = useAuth();
+  const { user, profile, loading, configured, signOut } = useAuth();
   const { friendRequests, sharedSummary } = useSocialFinance();
 
   useEffect(() => {
@@ -60,14 +62,22 @@ export function AppShell({
     return 0;
   };
 
+  const metadataDisplayName =
+    typeof user?.user_metadata?.display_name === "string"
+      ? user.user_metadata.display_name.trim()
+      : "";
   const displayName =
-    profile?.display_name || user?.email?.split("@")[0] || "Prabu";
+    profile?.display_name?.trim() ||
+    metadataDisplayName ||
+    user?.email?.split("@")[0] ||
+    "John";
   const displayHandle = profile?.username
     ? `@${profile.username}`
     : user
       ? user.email ?? "Signed in"
       : "Preview Mode";
   const initials = displayName.slice(0, 2).toUpperCase();
+  const authReady = mounted && !loading;
 
   const isRouteActive = (href: string) =>
     pathname === href || (href === "/dashboard" && pathname === "/");
@@ -122,36 +132,48 @@ export function AppShell({
 
           {/* Compact user footer */}
           <div className="mt-4 shrink-0 rounded-2xl border border-white/10 bg-white/5 p-3">
-            <Link href={user ? "/profile" : "/login"} className="flex items-center gap-2.5">
-              {profile?.avatar_url ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={profile.avatar_url}
-                  alt={displayName}
-                  className="h-9 w-9 shrink-0 rounded-full object-cover ring-2 ring-white/25"
-                />
+            <Link href="/profile" className="flex items-center gap-2.5">
+              {loading && configured ? (
+                <>
+                  <div className="h-9 w-9 shrink-0 animate-pulse rounded-full bg-white/15" />
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="h-3 w-20 animate-pulse rounded bg-white/15" />
+                    <div className="h-2.5 w-24 animate-pulse rounded bg-white/10" />
+                  </div>
+                </>
               ) : (
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/15 text-sm font-bold text-white">
-                  {initials}
-                </div>
+                <>
+                  {profile?.avatar_url ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={profile.avatar_url}
+                      alt={displayName}
+                      className="h-9 w-9 shrink-0 rounded-full object-cover ring-2 ring-white/25"
+                    />
+                  ) : (
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/15 text-sm font-bold text-white">
+                      {initials}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-white">
+                      {displayName}
+                    </p>
+                    <p className="truncate text-[11px] text-sidebar-muted">
+                      {user ? displayHandle : configured ? "Sign in to sync" : "Demo Mode"}
+                    </p>
+                  </div>
+                </>
               )}
-              <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-white">
-                  {displayName}
-                </p>
-                <p className="truncate text-[11px] text-sidebar-muted">
-                  {user ? displayHandle : configured ? "Sign in to sync" : "Demo Mode"}
-                </p>
-              </div>
             </Link>
           </div>
         </aside>
 
         {/* Main Content Wrapper (independently scrollable on desktop) */}
-        <div className="flex min-w-0 flex-1 flex-col pb-24 lg:h-screen lg:overflow-y-auto lg:pb-8">
+        <div className="flex min-w-0 flex-1 flex-col pb-[calc(6rem+var(--mev-safe-bottom))] lg:h-screen lg:overflow-y-auto lg:pb-8">
           {/* Top Header */}
-          <header className="sticky top-0 z-30 border-b border-border/70 bg-background/85 backdrop-blur-md">
-            <div className="flex h-[70px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+          <header className="sticky top-0 z-30 border-b border-border/70 bg-background/85 pt-[var(--mev-safe-top)] backdrop-blur-md">
+            <div className="flex h-[68px] items-center justify-between gap-2.5 pl-[max(1rem,var(--mev-safe-left))] pr-[max(1rem,var(--mev-safe-right))] sm:px-6 lg:px-8">
               {/* Mobile Logo / Desktop Page Title */}
               <div className="flex min-w-0 items-center gap-3">
                 <Link
@@ -254,14 +276,19 @@ export function AppShell({
                   <span>Add Entry</span>
                 </button>
 
-                {/* Profile Menu */}
-                {mounted ? (
+                {/* Auth Controls: Skeleton while loading -> Login/Sign Up when logged out -> Profile Menu when logged in */}
+                {!authReady ? (
+                  <div
+                    aria-hidden="true"
+                    className="h-10 w-10 shrink-0 animate-pulse rounded-full border border-border/60 bg-surface-muted sm:w-28"
+                  />
+                ) : user ? (
                   <DropdownMenu.Root>
                     <DropdownMenu.Trigger asChild>
                       <button
                         type="button"
                         aria-label="Profile menu"
-                        className="mev-btn flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border border-border bg-accent-soft text-xs font-extrabold text-accent shadow-sm hover:ring-2 hover:ring-accent/30"
+                        className="mev-btn flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-accent-soft text-xs font-extrabold text-accent shadow-sm hover:ring-2 hover:ring-accent/30"
                       >
                         {profile?.avatar_url ? (
                           // eslint-disable-next-line @next/next/no-img-element
@@ -317,48 +344,67 @@ export function AppShell({
                           </Link>
                         </DropdownMenu.Item>
                         <DropdownMenu.Separator className="my-1 h-px bg-border" />
-                        {user ? (
-                          <DropdownMenu.Item
-                            onSelect={async () => {
-                              await signOut();
-                              toast.success("Logged out");
-                              router.push("/login");
-                            }}
-                            className="flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium text-rose-500 outline-none hover:bg-rose-500/10"
-                          >
-                            <LogOut className="h-4 w-4" />
-                            Log out
-                          </DropdownMenu.Item>
-                        ) : (
-                          <DropdownMenu.Item asChild>
-                            <Link
-                              href="/login"
-                              className="flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-accent outline-none hover:bg-accent-soft"
-                            >
-                              <UserCircle className="h-4 w-4" />
-                              Sign in / Sign up
-                            </Link>
-                          </DropdownMenu.Item>
-                        )}
+                        <DropdownMenu.Item
+                          onSelect={async () => {
+                            await signOut();
+                            toast.success("Logged out");
+                            router.push("/login");
+                          }}
+                          className="flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium text-rose-500 outline-none hover:bg-rose-500/10"
+                        >
+                          <LogOut className="h-4 w-4" />
+                          Log out
+                        </DropdownMenu.Item>
                       </DropdownMenu.Content>
                     </DropdownMenu.Portal>
                   </DropdownMenu.Root>
                 ) : (
-                  <button
-                    type="button"
-                    aria-label="Profile menu"
-                    aria-haspopup="menu"
-                    aria-expanded={false}
-                    className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border border-border bg-accent-soft text-xs font-extrabold text-accent shadow-sm transition hover:ring-2 hover:ring-accent/30"
-                  >
-                    {initials}
-                  </button>
+                  <div className="hidden items-center gap-2 sm:flex">
+                    <Link
+                      href="/login"
+                      className="mev-btn inline-flex h-10 items-center gap-1.5 rounded-full border border-border bg-surface px-4 text-sm font-semibold text-foreground shadow-xs hover:border-accent/40 hover:bg-accent-soft hover:text-accent"
+                    >
+                      <LogIn className="h-4 w-4" />
+                      Login
+                    </Link>
+                    <Link
+                      href="/signup"
+                      className="mev-btn inline-flex h-10 items-center gap-1.5 rounded-full bg-accent px-4 text-sm font-semibold text-white shadow-xs hover:opacity-95"
+                    >
+                      <UserPlus className="h-4 w-4" />
+                      Sign Up
+                    </Link>
+                  </div>
                 )}
               </div>
             </div>
 
+            {/* Mobile Login / Sign Up header action row (only when logged out & session check finished) */}
+            {!authReady ? (
+              <div className="px-4 pb-2.5 sm:hidden">
+                <div className="h-10 w-full animate-pulse rounded-full bg-surface-muted/80" />
+              </div>
+            ) : !user ? (
+              <div className="grid grid-cols-2 gap-2.5 pb-2.5 pl-[max(1rem,var(--mev-safe-left))] pr-[max(1rem,var(--mev-safe-right))] sm:hidden">
+                <Link
+                  href="/login"
+                  className="mev-btn inline-flex h-10 items-center justify-center gap-1.5 rounded-full border border-border bg-surface px-4 text-sm font-bold text-foreground shadow-xs active:bg-surface-muted"
+                >
+                  <LogIn className="h-4 w-4 text-accent" />
+                  Login
+                </Link>
+                <Link
+                  href="/signup"
+                  className="mev-btn inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-accent px-4 text-sm font-bold text-white shadow-xs active:opacity-90"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  Sign Up
+                </Link>
+              </div>
+            ) : null}
+
             {/* Mobile month selector row */}
-            <div className="flex items-center justify-between gap-2 px-4 pb-3 sm:hidden">
+            <div className="flex items-center justify-between gap-2 pb-3 pl-[max(1rem,var(--mev-safe-left))] pr-[max(1rem,var(--mev-safe-right))] sm:hidden">
               <p className="text-xs font-medium text-muted truncate">
                 {subtitle ?? "Personal Finance Overview"}
               </p>
@@ -413,7 +459,7 @@ export function AppShell({
           </header>
 
           {/* Page Content */}
-          <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-5 sm:px-6 lg:px-9 xl:px-10">
+          <main className="mx-auto w-full max-w-[1400px] flex-1 py-5 pl-[max(1rem,var(--mev-safe-left))] pr-[max(1rem,var(--mev-safe-right))] sm:px-6 lg:px-9 xl:px-10">
             {children}
           </main>
         </div>
@@ -422,7 +468,7 @@ export function AppShell({
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-surface/95 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-surface/95 pb-[var(--mev-safe-bottom)] pl-[max(0.5rem,var(--mev-safe-left))] pr-[max(0.5rem,var(--mev-safe-right))] backdrop-blur-md lg:hidden"
       >
         <div className="mx-auto grid h-16 max-w-md grid-cols-5 items-center">
           {/* Home */}
@@ -478,7 +524,7 @@ export function AppShell({
       <Dialog.Root open={moreOpen} onOpenChange={setMoreOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[2px] lg:hidden" />
-          <Dialog.Content className="fixed inset-x-0 bottom-0 z-50 rounded-t-3xl border border-border bg-surface p-5 shadow-2xl lg:hidden">
+          <Dialog.Content className="fixed inset-x-0 bottom-0 z-50 rounded-t-3xl border border-border bg-surface p-5 pb-[calc(1.25rem+var(--mev-safe-bottom))] shadow-2xl lg:hidden">
             <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-border" />
             <div className="mb-4 flex items-center justify-between">
               <Dialog.Title className="text-base font-bold text-foreground">

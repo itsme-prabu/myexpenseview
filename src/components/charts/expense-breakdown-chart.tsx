@@ -44,8 +44,10 @@ function renderInnerPercentLabel({
 
 export function ExpenseBreakdownChart({
   data,
+  emptyMessage = "No expenses recorded for this month yet.",
 }: {
   data: CategoryBreakdownItem[];
+  emptyMessage?: string;
 }) {
   const total = data.reduce((acc, item) => acc + item.amount, 0);
 
@@ -65,7 +67,7 @@ export function ExpenseBreakdownChart({
 
       {data.length === 0 ? (
         <div className="flex flex-1 items-center justify-center py-12 text-sm text-muted">
-          No expenses recorded for this month yet.
+          {emptyMessage}
         </div>
       ) : (
         <div className="flex flex-1 flex-col items-center gap-5 sm:flex-row">

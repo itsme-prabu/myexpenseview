@@ -73,17 +73,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     let active = true;
 
-    supabase.auth.getUser().then(async ({ data }) => {
-      if (!active) return;
-      const currentUser = data.user ?? null;
-      setUser(currentUser);
-      if (currentUser) {
-        await fetchProfile(currentUser.id);
-      } else {
-        setProfile(null);
-      }
-      if (active) setLoading(false);
-    });
+    supabase.auth
+      .getUser()
+      .then(async ({ data }) => {
+        if (!active) return;
+        const currentUser = data.user ?? null;
+        setUser(currentUser);
+        if (currentUser) {
+          await fetchProfile(currentUser.id);
+        } else {
+          setProfile(null);
+        }
+        if (active) setLoading(false);
+      })
+      .catch(() => {
+        if (active) setLoading(false);
+      });
 
     const { data: listener } = supabase.auth.onAuthStateChange(
       async (_event, session) => {

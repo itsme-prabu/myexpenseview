@@ -31,7 +31,7 @@ function getTimeBasedGreeting(): string {
 export function DashboardView() {
   const { activeDataset } = useDashboardState();
   const { theme } = useTheme();
-  const { user, profile, configured } = useAuth();
+  const { user, profile, loading, configured } = useAuth();
   const { sharedSummary, loanSummary } = useSocialFinance();
 
   const metadataDisplayName =
@@ -42,7 +42,7 @@ export function DashboardView() {
     profile?.display_name?.trim() ||
     metadataDisplayName ||
     user?.email?.split("@")[0] ||
-    "Prabu";
+    "John";
   // Render a timezone-neutral greeting during SSR/hydration, then upgrade to
   // the user's local time-based greeting after mount (and keep it updated).
   const [greetingPhrase, setGreetingPhrase] = useState("Welcome Back");
@@ -101,7 +101,7 @@ export function DashboardView() {
             </p>
           </div>
 
-          {!user && (
+          {!loading && !user && (
             <Link
               href="/login"
               className="mev-btn inline-flex w-fit items-center gap-1.5 rounded-full border border-accent/25 bg-accent-soft px-3.5 py-1.5 text-xs font-bold text-accent hover:opacity-90"

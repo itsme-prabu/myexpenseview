@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import { Toaster } from "sonner";
 import { ThemeProvider } from "@/components/themes/theme-provider";
@@ -19,6 +19,13 @@ export const metadata: Metadata = {
     "Track income, manage monthly budgets, analyze spending, split bills with friends, and monitor loans in one colorful dashboard.",
 };
 
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#eef1fb",
+};
+
 export default function RootLayout({
   children,
 }: {
@@ -32,7 +39,17 @@ export default function RootLayout({
             <SocialFinanceProvider>
               <DashboardStateProvider>
                 {children}
-                <Toaster position="top-right" richColors closeButton />
+                <Toaster
+                  position="top-right"
+                  richColors
+                  closeButton
+                  offset={{ top: "max(16px, var(--mev-safe-top, 0px))", right: 16 }}
+                  mobileOffset={{
+                    top: "max(12px, var(--mev-safe-top, 0px))",
+                    left: 16,
+                    right: 16,
+                  }}
+                />
               </DashboardStateProvider>
             </SocialFinanceProvider>
           </AuthProvider>
