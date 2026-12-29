@@ -4,6 +4,7 @@ import { Toaster } from "sonner";
 import { ThemeProvider } from "@/components/themes/theme-provider";
 import { AuthProvider } from "@/components/auth/auth-provider";
 import { SocialFinanceProvider } from "@/components/social/social-provider";
+import { NotificationsProvider } from "@/components/notifications/notifications-provider";
 import { DashboardStateProvider } from "@/components/dashboard/dashboard-state-provider";
 import { PersistentAppShell } from "@/components/layout/app-shell";
 import "./globals.css";
@@ -38,20 +39,22 @@ export default function RootLayout({
         <ThemeProvider>
           <AuthProvider>
             <SocialFinanceProvider>
-              <DashboardStateProvider>
-                <PersistentAppShell>{children}</PersistentAppShell>
-                <Toaster
-                  position="top-right"
-                  richColors
-                  closeButton
-                  offset={{ top: "max(16px, var(--mev-safe-top, 0px))", right: 16 }}
-                  mobileOffset={{
-                    top: "max(12px, var(--mev-safe-top, 0px))",
-                    left: 16,
-                    right: 16,
-                  }}
-                />
-              </DashboardStateProvider>
+              <NotificationsProvider>
+                <DashboardStateProvider>
+                  <PersistentAppShell>{children}</PersistentAppShell>
+                  <Toaster
+                    position="top-right"
+                    richColors
+                    closeButton
+                    offset={{ top: "max(16px, var(--mev-safe-top, 0px))", right: 16 }}
+                    mobileOffset={{
+                      top: "max(12px, var(--mev-safe-top, 0px))",
+                      left: 16,
+                      right: 16,
+                    }}
+                  />
+                </DashboardStateProvider>
+              </NotificationsProvider>
             </SocialFinanceProvider>
           </AuthProvider>
         </ThemeProvider>

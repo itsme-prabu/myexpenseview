@@ -1,11 +1,13 @@
 import {
   BarChart3,
+  Bell,
   FileText,
   HandCoins,
   LayoutDashboard,
   PieChart,
   ReceiptText,
   Settings,
+  ShieldCheck,
   UserCircle,
   Users,
   UsersRound,
@@ -19,6 +21,7 @@ export interface NavItem {
   icon: LucideIcon;
   badge?: string;
   mobilePrimary?: boolean;
+  adminOnly?: boolean;
   stage: number;
 }
 
@@ -78,6 +81,21 @@ export const NAV_ITEMS: NavItem[] = [
     stage: 4,
   },
   {
+    label: "Notifications",
+    shortLabel: "Alerts",
+    href: "/notifications",
+    icon: Bell,
+    stage: 2,
+  },
+  {
+    label: "Admin",
+    shortLabel: "Admin",
+    href: "/admin",
+    icon: ShieldCheck,
+    adminOnly: true,
+    stage: 2,
+  },
+  {
     label: "Profile",
     href: "/profile",
     icon: UserCircle,
@@ -126,9 +144,17 @@ export const ROUTE_HEADERS: Record<string, RouteHeaderMeta> = {
     title: "Reports",
     subtitle: "Download real PDFs, export CSV spreadsheets, or print summaries",
   },
+  "/notifications": {
+    title: "Notifications",
+    subtitle: "In-app alerts and activity history — no emails or SMS messages",
+  },
+  "/admin": {
+    title: "Admin Dashboard",
+    subtitle: "Account management, approvals, password recovery & safe data exports",
+  },
   "/profile": {
     title: "Profile",
-    subtitle: "Manage your display name, unique @username, avatar, and preferences",
+    subtitle: "Manage your display name, unique @username, phone number, security & preferences",
   },
   "/settings": {
     title: "Settings",

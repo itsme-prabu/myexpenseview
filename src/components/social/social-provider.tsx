@@ -188,17 +188,33 @@ export function SocialFinanceProvider({
 
       const profileMap = new Map<string, FriendProfile>();
       if (otherIds.size > 0) {
-        const { data: profs } = await supabase
-          .from("profiles")
-          .select("id, display_name, username, avatar_url")
-          .in("id", Array.from(otherIds));
-        for (const p of profs ?? []) {
-          profileMap.set(p.id as string, {
-            id: p.id as string,
-            displayName: (p.display_name as string) || "Friend",
-            username: (p.username as string) || "user",
-            avatarUrl: (p.avatar_url as string | null) ?? null,
-          });
+        const idsArray = Array.from(otherIds);
+        const { data: rpcProfs, error: rpcErr } = await supabase.rpc(
+          "get_public_profiles_by_ids",
+          { p_ids: idsArray }
+        );
+        if (!rpcErr && rpcProfs) {
+          for (const p of rpcProfs as Record<string, unknown>[]) {
+            profileMap.set(p.id as string, {
+              id: p.id as string,
+              displayName: (p.display_name as string) || "Friend",
+              username: (p.username as string) || "user",
+              avatarUrl: (p.avatar_url as string | null) ?? null,
+            });
+          }
+        } else {
+          const { data: profs } = await supabase
+            .from("profiles")
+            .select("id, display_name, username, avatar_url")
+            .in("id", idsArray);
+          for (const p of profs ?? []) {
+            profileMap.set(p.id as string, {
+              id: p.id as string,
+              displayName: (p.display_name as string) || "Friend",
+              username: (p.username as string) || "user",
+              avatarUrl: (p.avatar_url as string | null) ?? null,
+            });
+          }
         }
       }
 
@@ -454,6 +470,18 @@ export function SocialFinanceProvider({
       if (isCloud && user) {
         const supabase = createClient();
         if (!supabase) return [];
+        const { data: rpcData, error: rpcErr } = await supabase.rpc(
+          "search_public_profiles",
+          { p_query: clean }
+        );
+        if (!rpcErr && rpcData) {
+          return (rpcData as Record<string, unknown>[]).map((p) => ({
+            id: p.id as string,
+            displayName: (p.display_name as string) || "Member",
+            username: (p.username as string) || "",
+            avatarUrl: (p.avatar_url as string | null) ?? null,
+          }));
+        }
         const { data } = await supabase
           .from("profiles")
           .select("id, display_name, username, avatar_url")

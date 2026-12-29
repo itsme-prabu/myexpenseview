@@ -17,15 +17,21 @@ import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { useTheme } from "@/components/themes/theme-provider";
-import type { ProfileRecord } from "@/types/database";
+import type { AccountStatus, ProfileRecord } from "@/types/database";
 import type { ThemeId } from "@/types/finance";
 
 interface AuthContextValue {
   user: User | null;
   profile: ProfileRecord | null;
+  isAdmin: boolean;
+  accountStatus: AccountStatus;
+  approvalNote: string | null;
+  mustChangePassword: boolean;
+  serviceRoleConfigured: boolean;
   loading: boolean;
   configured: boolean;
   refreshProfile: () => Promise<void>;
+  refreshAuthMeta: () => Promise<void>;
   requestSignOut: () => void;
   signOut: () => Promise<void>;
 }
@@ -38,11 +44,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const { setTheme } = useTheme();
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<ProfileRecord | null>(null);
+  const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  const [accountStatus, setAccountStatus] = useState<AccountStatus>("approved");
+  const [approvalNote, setApprovalNote] = useState<string | null>(null);
+  const [mustChangePassword, setMustChangePassword] = useState<boolean>(false);
+  const [serviceRoleConfigured, setServiceRoleConfigured] =
+    useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(configured);
   const [logoutOpen, setLogoutOpen] = useState<boolean>(false);
   const [loggingOut, setLoggingOut] = useState<boolean>(false);
   const lastProfileUserIdRef = useRef<string | null>(null);
   const profileInFlightRef = useRef<Promise<void> | null>(null);
+
+  const fetchAuthMeta = useCallback(async () => {
+    try {
+      const res = await fetch("/api/auth/me-role", {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      setIsAdmin(Boolean(data.isAdmin));
+      setAccountStatus(
+        data.accountStatus === "pending" || data.accountStatus === "rejected"
+          ? data.accountStatus
+          : "approved"
+      );
+      setApprovalNote(
+        typeof data.approvalNote === "string" ? data.approvalNote : null
+      );
+      setMustChangePassword(Boolean(data.mustChangePassword));
+      setServiceRoleConfigured(Boolean(data.serviceRoleConfigured));
+    } catch {
+      // Keep profile-derived fallbacks if endpoint is unreachable
+    }
+  }, []);
 
   const fetchProfile = useCallback(
     async (userId: string, options?: { force?: boolean }) => {
@@ -57,16 +92,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!supabase) return;
 
       const task = (async () => {
-        const { data, error } = await supabase
-          .from("profiles")
-          .select("*")
-          .eq("id", userId)
-          .maybeSingle();
+        const [{ data, error }] = await Promise.all([
+          supabase.from("profiles").select("*").eq("id", userId).maybeSingle(),
+          fetchAuthMeta(),
+        ]);
 
         if (!error && data) {
           lastProfileUserIdRef.current = userId;
           const record = data as ProfileRecord;
           setProfile(record);
+          if (record.role === "admin") {
+            setIsAdmin(true);
+            setAccountStatus("approved");
+          } else if (
+            record.account_status === "pending" ||
+            record.account_status === "rejected"
+          ) {
+            setAccountStatus(record.account_status);
+          }
+          if (record.approval_note !== undefined) {
+            setApprovalNote(record.approval_note ?? null);
+          }
+          if (typeof record.must_change_password === "boolean") {
+            setMustChangePassword(record.must_change_password);
+          }
           if (record.theme) {
             setTheme(record.theme as ThemeId, { silent: true });
           }
@@ -78,7 +127,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       profileInFlightRef.current = task;
       return task;
     },
-    [setTheme]
+    [setTheme, fetchAuthMeta]
   );
 
   const refreshProfile = useCallback(async () => {
@@ -120,6 +169,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } else {
         lastProfileUserIdRef.current = null;
         setProfile(null);
+        setIsAdmin(false);
+        setAccountStatus("approved");
+        setApprovalNote(null);
+        setMustChangePassword(false);
       }
       if (active) setLoading(false);
     };
@@ -171,8 +224,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const supabase = createClient();
     if (!supabase) return;
     await supabase.auth.signOut();
+    lastProfileUserIdRef.current = null;
     setUser(null);
     setProfile(null);
+    setIsAdmin(false);
+    setAccountStatus("approved");
+    setApprovalNote(null);
+    setMustChangePassword(false);
   }, []);
 
   const requestSignOut = useCallback(() => {
@@ -198,13 +256,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     () => ({
       user,
       profile,
+      isAdmin,
+      accountStatus,
+      approvalNote,
+      mustChangePassword,
+      serviceRoleConfigured,
       loading,
       configured,
       refreshProfile,
+      refreshAuthMeta: fetchAuthMeta,
       requestSignOut,
       signOut,
     }),
-    [user, profile, loading, configured, refreshProfile, requestSignOut, signOut]
+    [
+      user,
+      profile,
+      isAdmin,
+      accountStatus,
+      approvalNote,
+      mustChangePassword,
+      serviceRoleConfigured,
+      loading,
+      configured,
+      refreshProfile,
+      fetchAuthMeta,
+      requestSignOut,
+      signOut,
+    ]
   );
 
   return (
@@ -220,9 +298,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       >
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-[100] bg-slate-950/55 backdrop-blur-[2px]" />
-          <Dialog.Content
-            className="fixed left-1/2 top-1/2 z-[100] w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-3xl border border-border bg-surface p-6 shadow-2xl outline-none"
-          >
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-[100] w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-3xl border border-border bg-surface p-6 shadow-2xl outline-none">
             <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-500">
               <LogOut className="h-5 w-5" />
             </div>

@@ -2,13 +2,13 @@
 
 import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { CheckCircle2, Eye, EyeOff, Loader2 } from "lucide-react";
+import { Clock, Eye, EyeOff, Loader2, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { AuthCardShell } from "@/components/auth/auth-card-shell";
-import { createClient } from "@/lib/supabase/client";
+import { COUNTRY_CODES } from "@/lib/constants/country-codes";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { signupSchema, type SignupValues } from "@/lib/validation/auth";
 
@@ -20,7 +20,6 @@ function getSafeNextPath(rawNext: string | null): string {
 }
 
 function SignupForm() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const nextPath = getSafeNextPath(searchParams.get("next"));
   const loginHref =
@@ -30,7 +29,7 @@ function SignupForm() {
   const configured = isSupabaseConfigured();
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [emailSent, setEmailSent] = useState(false);
+  const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
 
   const {
     register,
@@ -42,6 +41,8 @@ function SignupForm() {
       displayName: "",
       username: "",
       email: "",
+      phoneCountryCode: "+91",
+      phoneNumber: "",
       password: "",
       confirmPassword: "",
     },
@@ -49,70 +50,50 @@ function SignupForm() {
 
   const onSubmit = async (values: SignupValues) => {
     setFormError(null);
-    const supabase = createClient();
-    if (!supabase) {
-      setFormError("Connect Supabase in .env.local first to create an account.");
+    if (!configured) {
+      setFormError("Connect Supabase in .env.local first to request an account.");
       return;
     }
 
-    // Check username availability before signup
-    const { data: existingUsername } = await supabase
-      .from("profiles")
-      .select("id")
-      .eq("username", values.username)
-      .maybeSingle();
+    try {
+      const res = await fetch("/api/auth/request-signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(values),
+      });
+      const data = await res.json();
 
-    if (existingUsername) {
-      setFormError(`@${values.username} is already taken. Try another username.`);
-      return;
-    }
+      if (!res.ok) {
+        setFormError(data.error ?? "Could not submit your account request.");
+        return;
+      }
 
-    const origin =
-      typeof window !== "undefined"
-        ? window.location.origin
-        : process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
-
-    const { data, error } = await supabase.auth.signUp({
-      email: values.email,
-      password: values.password,
-      options: {
-        emailRedirectTo: `${origin}/auth/callback?next=${encodeURIComponent(nextPath)}`,
-        data: {
-          display_name: values.displayName,
-          username: values.username,
-        },
-      },
-    });
-
-    if (error) {
-      setFormError(error.message);
-      return;
-    }
-
-    if (data.session) {
-      toast.success("Account created! Welcome to MyExpenseView.");
-      router.push(nextPath);
-      router.refresh();
-    } else {
-      setEmailSent(true);
-      toast.success("Check your email to verify your account.");
+      setSubmittedEmail(values.email);
+      toast.success("Account request submitted — waiting for admin approval.");
+    } catch {
+      setFormError("Network error. Please try again.");
     }
   };
 
-  if (emailSent) {
+  if (submittedEmail) {
     return (
       <AuthCardShell
-        title="Verify your email"
-        subtitle="We sent a confirmation link to your inbox."
+        title="Waiting for approval"
+        subtitle="Your account request is now with the administrator."
       >
-        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-5 text-sm text-foreground space-y-3">
-          <div className="flex items-center gap-2 font-bold text-emerald-600 dark:text-emerald-300">
-            <CheckCircle2 className="h-5 w-5" />
-            Almost there!
+        <div className="space-y-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-5 text-sm text-foreground">
+          <div className="flex items-center gap-2 font-bold text-amber-700 dark:text-amber-300">
+            <Clock className="h-5 w-5" />
+            Status: Pending Administrator Review
           </div>
-          <p className="text-xs text-muted leading-relaxed">
-            Click the verification link in your email to activate your account,
-            then sign in to access your personal MyExpenseView dashboard.
+          <p className="text-xs leading-relaxed text-muted">
+            Your request for <strong className="text-foreground">{submittedEmail}</strong>{" "}
+            has been submitted and an in-app notification was sent to the administrator.
+            No confirmation email or OTP code was sent.
+          </p>
+          <p className="text-xs leading-relaxed text-muted">
+            You can sign in anytime to check your approval status on the waiting screen.
+            Once approved, you will immediately get access to your personal dashboard.
           </p>
           <Link
             href={loginHref}
@@ -127,8 +108,8 @@ function SignupForm() {
 
   return (
     <AuthCardShell
-      title="Create your account"
-      subtitle="Set up your personal finance workspace with a unique @username."
+      title="Request an account"
+      subtitle="Submit your details for administrator approval. No emails or OTPs are sent."
     >
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-3.5">
         {formError && (
@@ -143,7 +124,7 @@ function SignupForm() {
               htmlFor="signup-name"
               className="mb-1.5 block text-xs font-semibold text-foreground"
             >
-              Display Name
+              Full / Display Name
             </label>
             <input
               id="signup-name"
@@ -191,7 +172,7 @@ function SignupForm() {
             htmlFor="signup-email"
             className="mb-1.5 block text-xs font-semibold text-foreground"
           >
-            Email address
+            Email address <span className="font-normal text-muted">(one email per account)</span>
           </label>
           <input
             id="signup-email"
@@ -204,6 +185,44 @@ function SignupForm() {
           {errors.email && (
             <p className="mt-1 text-xs font-medium text-rose-500">
               {errors.email.message}
+            </p>
+          )}
+        </div>
+
+        <div>
+          <label
+            htmlFor="signup-phone"
+            className="mb-1.5 block text-xs font-semibold text-foreground"
+          >
+            Phone number{" "}
+            <span className="font-normal text-muted">
+              (optional • private • no SMS OTP)
+            </span>
+          </label>
+          <div className="flex gap-2">
+            <select
+              aria-label="Country code"
+              {...register("phoneCountryCode")}
+              className="h-11 w-28 shrink-0 rounded-xl border border-border bg-surface-muted px-2.5 text-xs font-semibold text-foreground outline-none transition focus:border-accent focus:bg-surface"
+            >
+              {COUNTRY_CODES.map((c) => (
+                <option key={c.code} value={c.dialCode}>
+                  {c.flag} {c.dialCode}
+                </option>
+              ))}
+            </select>
+            <input
+              id="signup-phone"
+              type="tel"
+              inputMode="numeric"
+              placeholder="Optional phone digits"
+              {...register("phoneNumber")}
+              className="h-11 min-w-0 flex-1 rounded-xl border border-border bg-surface-muted px-3.5 text-sm text-foreground outline-none transition focus:border-accent focus:bg-surface focus:ring-2 focus:ring-accent/20"
+            />
+          </div>
+          {errors.phoneNumber && (
+            <p className="mt-1 text-xs font-medium text-rose-500">
+              {errors.phoneNumber.message}
             </p>
           )}
         </div>
@@ -268,13 +287,21 @@ function SignupForm() {
           </div>
         </div>
 
+        <div className="flex items-start gap-2 rounded-xl border border-border bg-surface-muted/70 px-3 py-2 text-[11px] text-muted">
+          <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
+          <span>
+            New requests start as <strong>Pending</strong> and notify the administrator
+            inside the app. No verification email or SMS OTP is sent.
+          </span>
+        </div>
+
         <button
           type="submit"
           disabled={isSubmitting || !configured}
           className="mev-cta mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-bold disabled:opacity-60"
         >
           {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
-          Create Account
+          Submit Account Request
         </button>
 
         <p className="text-center text-xs text-muted">
@@ -293,8 +320,8 @@ export default function SignupPage() {
     <Suspense
       fallback={
         <AuthCardShell
-          title="Create your account"
-          subtitle="Set up your personal finance workspace with a unique @username."
+          title="Request an account"
+          subtitle="Submit your details for administrator approval."
         >
           <div className="flex items-center justify-center py-10">
             <Loader2 className="h-6 w-6 animate-spin text-accent" />

@@ -1,12 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Loader2 } from "lucide-react";
+import { KeyRound, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { AuthCardShell } from "@/components/auth/auth-card-shell";
+import { useAuth } from "@/components/auth/auth-provider";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import {
@@ -16,6 +18,7 @@ import {
 
 export default function ResetPasswordPage() {
   const router = useRouter();
+  const { user, loading, refreshAuthMeta, isAdmin } = useAuth();
   const configured = isSupabaseConfigured();
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -45,14 +48,70 @@ export default function ResetPasswordPage() {
       return;
     }
 
+    try {
+      await fetch("/api/auth/password-changed", { method: "POST" });
+      await refreshAuthMeta();
+    } catch {
+      // non-blocking
+    }
+
     toast.success("Password updated successfully!");
-    router.push("/dashboard");
+    router.push(isAdmin ? "/admin" : "/dashboard");
   };
+
+  if (configured && loading) {
+    return (
+      <AuthCardShell
+        title="Set a new password"
+        subtitle="Checking your account session..."
+      >
+        <div className="flex items-center justify-center py-10">
+          <Loader2 className="h-6 w-6 animate-spin text-accent" />
+        </div>
+      </AuthCardShell>
+    );
+  }
+
+  if (configured && !user) {
+    return (
+      <AuthCardShell
+        title="Admin-approved password reset"
+        subtitle="No email reset links are used in MyExpenseView."
+      >
+        <div className="space-y-4 rounded-2xl border border-border bg-surface-muted/60 p-5 text-xs leading-relaxed text-muted">
+          <div className="flex items-center gap-2 text-sm font-bold text-foreground">
+            <KeyRound className="h-4.5 w-4.5 text-accent" />
+            Use your reset request code &amp; recovery token
+          </div>
+          <p>
+            If you forgot your password, submit a reset request for administrator
+            review. Once ownership is confirmed and approved, enter your request
+            code and one-time recovery token on the recovery page to choose a new
+            password.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              href="/forgot-password"
+              className="mev-cta inline-flex h-10 items-center justify-center rounded-xl px-5 text-xs font-bold"
+            >
+              Open Password Recovery
+            </Link>
+            <Link
+              href="/login"
+              className="inline-flex h-10 items-center justify-center rounded-xl border border-border bg-surface px-5 text-xs font-semibold text-foreground"
+            >
+              Back to Login
+            </Link>
+          </div>
+        </div>
+      </AuthCardShell>
+    );
+  }
 
   return (
     <AuthCardShell
       title="Set a new password"
-      subtitle="Choose a strong password for your MyExpenseView account."
+      subtitle="Choose a strong password for your MyExpenseView account. No email or OTP is sent."
     >
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
         {formError && (

@@ -17,12 +17,14 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
   Calendar,
   ChevronDown,
+  KeyRound,
   LogIn,
   LogOut,
   MoreHorizontal,
   Palette,
   Plus,
   Settings,
+  ShieldCheck,
   UserCircle,
   UserPlus,
   X,
@@ -34,6 +36,8 @@ import {
   PREFETCH_ROUTES,
 } from "@/components/layout/nav-config";
 import { HeaderThemeSwitcher } from "@/components/themes/theme-picker";
+import { NotificationBell } from "@/components/notifications/notification-bell";
+import { useNotifications } from "@/components/notifications/notifications-provider";
 import { useDashboardState } from "@/components/dashboard/dashboard-state-provider";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useSocialFinance } from "@/components/social/social-provider";
@@ -83,6 +87,7 @@ export function PersistentAppShell({
   const [moreOpen, setMoreOpen] = useState(false);
   const [pendingHref, setPendingHref] = useState<string | null>(null);
   const [quickAddMounted, setQuickAddMounted] = useState(false);
+  const [pwBannerDismissed, setPwBannerDismissed] = useState(false);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
 
   const {
@@ -93,12 +98,30 @@ export function PersistentAppShell({
     quickAdd,
     openQuickAdd,
   } = useDashboardState();
-  const { user, profile, loading, configured, requestSignOut } = useAuth();
+  const {
+    user,
+    profile,
+    isAdmin,
+    accountStatus,
+    mustChangePassword,
+    loading,
+    configured,
+    requestSignOut,
+  } = useAuth();
   const { friendRequests, sharedSummary } = useSocialFinance();
+  const { unreadCount } = useNotifications();
 
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  // Redirect pending or rejected non-admin accounts to the approval waiting screen
+  useEffect(() => {
+    if (!showShell || !configured || loading || !user || isAdmin) return;
+    if (accountStatus === "pending" || accountStatus === "rejected") {
+      router.replace("/pending-approval");
+    }
+  }, [showShell, configured, loading, user, isAdmin, accountStatus, router]);
 
   // Mount the lazy QuickAddModal chunk the first time the user opens it,
   // then keep it mounted so subsequent opens are instantaneous.
@@ -188,7 +211,8 @@ export function PersistentAppShell({
     (r) => r.direction === "incoming"
   ).length;
   const pendingSettlements = sharedSummary.pendingConfirmations;
-  const totalMoreAlerts = incomingFriendRequests + pendingSettlements;
+  const totalMoreAlerts =
+    incomingFriendRequests + pendingSettlements + unreadCount;
 
   const metadataDisplayName =
     typeof user?.user_metadata?.display_name === "string"
@@ -222,6 +246,8 @@ export function PersistentAppShell({
             activePath={activePath}
             incomingFriendRequests={incomingFriendRequests}
             pendingSettlements={pendingSettlements}
+            unreadNotifications={unreadCount}
+            isAdmin={isAdmin}
             displayName={displayName}
             displayHandle={displayHandle}
             initials={initials}
@@ -341,6 +367,9 @@ export function PersistentAppShell({
                     </button>
                   )}
 
+                  {/* In-App Notification Bell (Desktop & Mobile) */}
+                  <NotificationBell onNavigate={handleNavigate} />
+
                   {/* Theme Switcher */}
                   <HeaderThemeSwitcher />
 
@@ -394,6 +423,19 @@ export function PersistentAppShell({
                               {displayHandle}
                             </p>
                           </div>
+                          {isAdmin && (
+                            <DropdownMenu.Item asChild>
+                              <Link
+                                href="/admin"
+                                prefetch={true}
+                                onClick={() => handleNavigate("/admin")}
+                                className="mt-1 flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-accent outline-none hover:bg-accent-soft"
+                              >
+                                <ShieldCheck className="h-4 w-4" />
+                                Admin Dashboard
+                              </Link>
+                            </DropdownMenu.Item>
+                          )}
                           <DropdownMenu.Item asChild>
                             <Link
                               href="/profile"
@@ -543,6 +585,38 @@ export function PersistentAppShell({
 
             {/* Page Content */}
             <main className="mx-auto w-full max-w-[1400px] flex-1 py-5 pl-[max(1rem,var(--mev-safe-left))] pr-[max(1rem,var(--mev-safe-right))] sm:px-6 lg:px-9 xl:px-10">
+              {user &&
+                mustChangePassword &&
+                !pwBannerDismissed &&
+                pathname !== "/profile" && (
+                  <div className="mb-4 flex flex-col gap-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-start gap-2.5">
+                      <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-300" />
+                      <p className="text-foreground">
+                        <strong>First-login option:</strong> Your account was
+                        created by an administrator. You can change your initial
+                        password anytime.
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Link
+                        href="/profile#security"
+                        onClick={() => handleNavigate("/profile")}
+                        className="mev-cta inline-flex h-8 items-center justify-center rounded-full px-3.5 text-[11px] font-bold"
+                      >
+                        Change Password
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => setPwBannerDismissed(true)}
+                        aria-label="Dismiss password change reminder"
+                        className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface text-muted hover:text-foreground"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
               {children}
             </main>
           </div>
@@ -563,6 +637,8 @@ export function PersistentAppShell({
           onOpenChange={setMoreOpen}
           incomingFriendRequests={incomingFriendRequests}
           pendingSettlements={pendingSettlements}
+          unreadNotifications={unreadCount}
+          isAdmin={isAdmin}
           isRouteActive={isRouteActive}
           onNavigate={handleNavigate}
         />
@@ -578,6 +654,8 @@ const DesktopSidebar = memo(function DesktopSidebar({
   activePath,
   incomingFriendRequests,
   pendingSettlements,
+  unreadNotifications,
+  isAdmin,
   displayName,
   displayHandle,
   initials,
@@ -590,6 +668,8 @@ const DesktopSidebar = memo(function DesktopSidebar({
   activePath: string;
   incomingFriendRequests: number;
   pendingSettlements: number;
+  unreadNotifications: number;
+  isAdmin: boolean;
   displayName: string;
   displayHandle: string;
   initials: string;
@@ -604,8 +684,10 @@ const DesktopSidebar = memo(function DesktopSidebar({
   const badgeForHref = (href: string): number => {
     if (href === "/friends") return incomingFriendRequests;
     if (href === "/shared-expenses") return pendingSettlements;
+    if (href === "/notifications") return unreadNotifications;
     return 0;
   };
+  const visibleItems = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
 
   return (
     <aside className="mev-sidebar hidden h-screen w-[252px] shrink-0 flex-col overflow-hidden px-4 py-5 lg:flex">
@@ -622,7 +704,7 @@ const DesktopSidebar = memo(function DesktopSidebar({
         aria-label="Main navigation"
         className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden px-1 py-0.5"
       >
-        {NAV_ITEMS.map((item) => {
+        {visibleItems.map((item) => {
           const active = isRouteActive(item.href);
           const Icon = item.icon;
           const badge = badgeForHref(item.href);
@@ -784,6 +866,8 @@ const MobileMoreSheet = memo(function MobileMoreSheet({
   onOpenChange,
   incomingFriendRequests,
   pendingSettlements,
+  unreadNotifications,
+  isAdmin,
   isRouteActive,
   onNavigate,
 }: {
@@ -791,13 +875,18 @@ const MobileMoreSheet = memo(function MobileMoreSheet({
   onOpenChange: (open: boolean) => void;
   incomingFriendRequests: number;
   pendingSettlements: number;
+  unreadNotifications: number;
+  isAdmin: boolean;
   isRouteActive: (href: string) => boolean;
   onNavigate: (href: string) => void;
 }) {
-  const mobileOverflowItems = NAV_ITEMS.filter((i) => !i.mobilePrimary);
+  const mobileOverflowItems = NAV_ITEMS.filter(
+    (i) => !i.mobilePrimary && (!i.adminOnly || isAdmin)
+  );
   const badgeForHref = (href: string): number => {
     if (href === "/friends") return incomingFriendRequests;
     if (href === "/shared-expenses") return pendingSettlements;
+    if (href === "/notifications") return unreadNotifications;
     return 0;
   };
 

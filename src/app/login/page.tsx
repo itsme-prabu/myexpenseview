@@ -8,25 +8,27 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { AuthCardShell } from "@/components/auth/auth-card-shell";
+import { useAuth } from "@/components/auth/auth-provider";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { loginSchema, type LoginValues } from "@/lib/validation/auth";
 
-function getSafeNextPath(rawNext: string | null): string {
+function getSafeNextPath(rawNext: string | null): string | null {
   if (rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//")) {
     return rawNext;
   }
-  return "/dashboard";
+  return null;
 }
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { refreshAuthMeta } = useAuth();
   const rawNext = searchParams.get("next");
-  const nextPath = getSafeNextPath(rawNext);
+  const safeNext = getSafeNextPath(rawNext);
   const signupHref =
-    nextPath !== "/dashboard"
-      ? `/signup?next=${encodeURIComponent(nextPath)}`
+    safeNext && safeNext !== "/dashboard"
+      ? `/signup?next=${encodeURIComponent(safeNext)}`
       : "/signup";
   const configured = isSupabaseConfigured();
   const [showPassword, setShowPassword] = useState(false);
@@ -50,7 +52,7 @@ function LoginForm() {
     }
 
     const { error } = await supabase.auth.signInWithPassword({
-      email: values.email,
+      email: values.email.trim().toLowerCase(),
       password: values.password,
     });
 
@@ -59,15 +61,55 @@ function LoginForm() {
       return;
     }
 
+    // Resolve role & account approval status before routing
+    let isAdmin = false;
+    let accountStatus = "approved";
+    try {
+      const res = await fetch("/api/auth/me-role", { cache: "no-store" });
+      if (res.ok) {
+        const meta = await res.json();
+        isAdmin = Boolean(meta.isAdmin);
+        accountStatus =
+          meta.accountStatus === "pending" || meta.accountStatus === "rejected"
+            ? meta.accountStatus
+            : "approved";
+      }
+      await refreshAuthMeta();
+    } catch {
+      // Fall back to regular dashboard if meta check temporarily fails
+    }
+
+    if (!isAdmin && (accountStatus === "pending" || accountStatus === "rejected")) {
+      toast.info(
+        accountStatus === "pending"
+          ? "Your account is waiting for administrator approval."
+          : "Your account request was rejected."
+      );
+      router.push("/pending-approval");
+      router.refresh();
+      return;
+    }
+
+    if (isAdmin) {
+      const target =
+        safeNext && safeNext.startsWith("/admin") ? safeNext : "/admin";
+      toast.success("Welcome back, Administrator!");
+      router.push(target);
+      router.refresh();
+      return;
+    }
+
+    const target =
+      safeNext && !safeNext.startsWith("/admin") ? safeNext : "/dashboard";
     toast.success("Welcome back to MyExpenseView!");
-    router.push(nextPath);
+    router.push(target);
     router.refresh();
   };
 
   return (
     <AuthCardShell
       title="Welcome back"
-      subtitle="Sign in to sync your expenses, budgets, and friends across devices."
+      subtitle="Sign in with your email and password to access your account."
     >
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
         {formError && (
@@ -157,8 +199,12 @@ function LoginForm() {
             href={signupHref}
             className="font-bold text-accent hover:underline"
           >
-            Create an account
+            Request an account
           </Link>
+        </p>
+
+        <p className="text-center text-[11px] text-muted">
+          One email belongs to one account. No OTP or verification emails are sent.
         </p>
       </form>
     </AuthCardShell>
@@ -171,7 +217,7 @@ export default function LoginPage() {
       fallback={
         <AuthCardShell
           title="Welcome back"
-          subtitle="Sign in to sync your expenses, budgets, and friends across devices."
+          subtitle="Sign in with your email and password to access your account."
         >
           <div className="flex items-center justify-center py-10">
             <Loader2 className="h-6 w-6 animate-spin text-accent" />

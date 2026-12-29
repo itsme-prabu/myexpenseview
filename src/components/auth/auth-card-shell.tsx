@@ -84,7 +84,9 @@ export function AuthCardShell({
                   and{" "}
                   <code className="font-mono font-semibold">NEXT_PUBLIC_SUPABASE_ANON_KEY</code>{" "}
                   to <code className="font-mono">.env.local</code>, then run{" "}
-                  <code className="font-mono">supabase/migrations/0001_initial_schema.sql</code>.
+                  <code className="font-mono">0001_initial_schema.sql</code>,{" "}
+                  <code className="font-mono">0002_savings_and_category_order.sql</code>, and{" "}
+                  <code className="font-mono">0003_admin_notifications_phone_approvals.sql</code>.
                   Meanwhile, you can explore the full UI on the{" "}
                   <Link href="/dashboard" className="font-bold underline">
                     Dashboard Preview
