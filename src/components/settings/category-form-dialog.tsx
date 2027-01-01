@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Loader2, X } from "lucide-react";
 import { toast } from "sonner";
@@ -12,6 +12,10 @@ import {
 } from "@/lib/constants/category-options";
 import type { CategoryMeta } from "@/types/finance";
 import { cn } from "@/lib/utils";
+import {
+  getSubmissionIdentity,
+  type SubmissionIdentity,
+} from "@/lib/data/submission-identity";
 
 export type ManagedCategoryType = "expense" | "income";
 
@@ -45,6 +49,8 @@ export function CategoryFormDialog({
   const [color, setColor] = useState(CATEGORY_COLOR_SWATCHES[10]);
   const [icon, setIcon] = useState("wrench");
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const submissionRef = useRef<SubmissionIdentity | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -88,6 +94,7 @@ export function CategoryFormDialog({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (submittingRef.current) return;
 
     const trimmed = name.trim();
     if (!trimmed) {
@@ -95,6 +102,7 @@ export function CategoryFormDialog({
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       if (editing) {
@@ -112,20 +120,27 @@ export function CategoryFormDialog({
           onOpenChange(false);
         }
       } else {
+        const submission = getSubmissionIdentity(
+          submissionRef,
+          JSON.stringify({ trimmed, group, color, icon, type: formType })
+        );
         const created = await addCategory({
           name: trimmed,
           group,
           color,
           icon,
           type: formType,
+          idempotencyKey: submission.id,
         });
         if (created) {
+          submissionRef.current = null;
           toast.success(`Added category "${trimmed}"`);
           onSaved?.(created, false);
           onOpenChange(false);
         }
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -315,7 +330,11 @@ export function CategoryFormDialog({
                 className="mev-cta inline-flex h-10 items-center gap-1.5 rounded-xl px-5 text-xs font-bold disabled:opacity-60"
               >
                 {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {editing ? "Save Changes" : "Add Category"}
+                {submitting
+                  ? "Saving…"
+                  : editing
+                    ? "Save Changes"
+                    : "Add Category"}
               </button>
             </div>
           </form>

@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   AlertTriangle,
   CheckCircle2,
+  Loader2,
   Pencil,
   Plus,
   Target,
@@ -21,6 +22,10 @@ import {
 import { formatINR } from "@/lib/formatting/currency";
 import type { BudgetItem } from "@/types/finance";
 import { cn } from "@/lib/utils";
+import {
+  getSubmissionIdentity,
+  type SubmissionIdentity,
+} from "@/lib/data/submission-identity";
 
 export default function BudgetsPage() {
   const {
@@ -42,6 +47,12 @@ export default function BudgetsPage() {
   const [categoryId, setCategoryId] = useState("");
   const [limitInput, setLimitInput] = useState("");
   const [thresholdInput, setThresholdInput] = useState("80");
+  const [savingCategoryBudget, setSavingCategoryBudget] = useState(false);
+  const [savingOverallBudget, setSavingOverallBudget] = useState(false);
+  const savingCategoryBudgetRef = useRef(false);
+  const savingOverallBudgetRef = useRef(false);
+  const categoryBudgetSubmissionRef = useRef<SubmissionIdentity | null>(null);
+  const overallBudgetSubmissionRef = useRef<SubmissionIdentity | null>(null);
 
   const expenseCategories = useMemo(
     () => categories.filter((c) => c.type === "expense"),
@@ -81,6 +92,10 @@ export default function BudgetsPage() {
 
   const handleSaveCategoryBudget = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingCategoryBudgetRef.current) return;
+    savingCategoryBudgetRef.current = true;
+    setSavingCategoryBudget(true);
+    try {
     const limit = Number(limitInput);
     const threshold = Math.min(100, Math.max(1, Number(thresholdInput) || 80));
     if (!categoryId || Number.isNaN(limit) || limit <= 0) {
@@ -90,9 +105,16 @@ export default function BudgetsPage() {
 
     const [y, m] = activeMonthKey.split("-").map(Number);
     const cat = expenseCategories.find((c) => c.id === categoryId);
+    const submission = editingBudget
+      ? null
+      : getSubmissionIdentity(
+          categoryBudgetSubmissionRef,
+          JSON.stringify({ categoryId, limit, threshold, month: m, year: y })
+        );
 
     const ok = await saveBudget({
       id: editingBudget?.id,
+      idempotencyKey: submission?.id,
       categoryId,
       categoryName: cat?.name ?? editingBudget?.categoryName ?? "Category",
       limitAmount: limit,
@@ -102,24 +124,42 @@ export default function BudgetsPage() {
     });
 
     if (ok) {
+      categoryBudgetSubmissionRef.current = null;
       toast.success(
         editingBudget ? "Budget limit updated" : "Category budget added"
       );
       setBudgetModalOpen(false);
     }
+    } finally {
+      savingCategoryBudgetRef.current = false;
+      setSavingCategoryBudget(false);
+    }
   };
 
   const handleSaveOverall = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingOverallBudgetRef.current) return;
+    savingOverallBudgetRef.current = true;
+    setSavingOverallBudget(true);
+    try {
     const limit = Number(overallInput);
     if (Number.isNaN(limit) || limit <= 0) {
       toast.error("Enter a valid overall monthly budget.");
       return;
     }
-    const ok = await saveOverallBudget(limit);
+    const submission = getSubmissionIdentity(
+      overallBudgetSubmissionRef,
+      JSON.stringify({ limit, activeMonthKey })
+    );
+    const ok = await saveOverallBudget(limit, submission.id);
     if (ok) {
+      overallBudgetSubmissionRef.current = null;
       toast.success("Overall monthly budget updated");
       setOverallDialogOpen(false);
+    }
+    } finally {
+      savingOverallBudgetRef.current = false;
+      setSavingOverallBudget(false);
     }
   };
 
@@ -434,9 +474,17 @@ export default function BudgetsPage() {
                 </button>
                 <button
                   type="submit"
-                  className="mev-cta h-10 rounded-xl px-5 text-xs font-bold"
+                  disabled={savingOverallBudget}
+                  className="mev-cta inline-flex h-10 items-center justify-center gap-2 rounded-xl px-5 text-xs font-bold disabled:opacity-60"
                 >
-                  Save Limit
+                  {savingOverallBudget ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Saving…
+                    </>
+                  ) : (
+                    "Save Limit"
+                  )}
                 </button>
               </div>
             </form>
@@ -520,9 +568,19 @@ export default function BudgetsPage() {
                 </button>
                 <button
                   type="submit"
-                  className="mev-cta h-10 rounded-xl px-5 text-xs font-bold"
+                  disabled={savingCategoryBudget}
+                  className="mev-cta inline-flex h-10 items-center justify-center gap-2 rounded-xl px-5 text-xs font-bold disabled:opacity-60"
                 >
-                  {editingBudget ? "Update Budget" : "Save Budget"}
+                  {savingCategoryBudget ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Saving…
+                    </>
+                  ) : editingBudget ? (
+                    "Update Budget"
+                  ) : (
+                    "Save Budget"
+                  )}
                 </button>
               </div>
             </form>

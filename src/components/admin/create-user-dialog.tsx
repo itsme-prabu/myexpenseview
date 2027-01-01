@@ -416,7 +416,7 @@ export function CreateUserDialog({
                   {form.formState.isSubmitting && (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   )}
-                  Create Account
+                  {form.formState.isSubmitting ? "Saving…" : "Create Account"}
                 </button>
               </div>
             </form>

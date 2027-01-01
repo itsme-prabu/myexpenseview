@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   Archive,
   Check,
+  Loader2,
   Pencil,
   Search,
   Share2,
@@ -17,6 +18,10 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/layout/app-shell";
 import { useSocialFinance } from "@/components/social/social-provider";
 import type { FriendProfile, ManualContactRecord } from "@/types/social";
+import {
+  getSubmissionIdentity,
+  type SubmissionIdentity,
+} from "@/lib/data/submission-identity";
 
 export default function FriendsPage() {
   const {
@@ -40,6 +45,10 @@ export default function FriendsPage() {
     useState<ManualContactRecord | null>(null);
   const [contactName, setContactName] = useState("");
   const [contactNote, setContactNote] = useState("");
+  const [savingContact, setSavingContact] = useState(false);
+  const [requestingFriendId, setRequestingFriendId] = useState<string | null>(null);
+  const savingContactRef = useRef(false);
+  const contactSubmissionRef = useRef<SubmissionIdentity | null>(null);
 
   const activeContacts = manualContacts.filter((c) => !c.archivedAt);
   const archivedContacts = manualContacts.filter((c) => c.archivedAt);
@@ -81,11 +90,15 @@ export default function FriendsPage() {
 
   const handleSaveContact = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingContactRef.current) return;
     if (!contactName.trim()) {
       toast.error("Enter a contact name.");
       return;
     }
 
+    savingContactRef.current = true;
+    setSavingContact(true);
+    try {
     if (editingContact) {
       const ok = await updateManualContact(
         editingContact.id,
@@ -97,11 +110,24 @@ export default function FriendsPage() {
         setContactModalOpen(false);
       }
     } else {
-      const created = await addManualContact(contactName, contactNote);
+      const submission = getSubmissionIdentity(
+        contactSubmissionRef,
+        JSON.stringify({ name: contactName.trim(), note: contactNote.trim() })
+      );
+      const created = await addManualContact(
+        contactName,
+        contactNote,
+        submission.id
+      );
       if (created) {
+        contactSubmissionRef.current = null;
         toast.success(`Added ${created.name} as a private contact`);
         setContactModalOpen(false);
       }
+    }
+    } finally {
+      savingContactRef.current = false;
+      setSavingContact(false);
     }
   };
 
@@ -188,16 +214,23 @@ export default function FriendsPage() {
                         <button
                           type="button"
                           onClick={async () => {
-                            const ok = await sendFriendRequest(user);
-                            if (ok) {
-                              toast.success(
-                                `Friend request sent to @${user.username}`
-                              );
+                            if (requestingFriendId) return;
+                            setRequestingFriendId(user.id);
+                            try {
+                              const ok = await sendFriendRequest(user);
+                              if (ok) {
+                                toast.success(
+                                  `Friend request sent to @${user.username}`
+                                );
+                              }
+                            } finally {
+                              setRequestingFriendId(null);
                             }
                           }}
-                          className="rounded-full bg-accent px-3 py-1.5 text-[11px] font-bold text-white transition hover:opacity-90"
+                          disabled={requestingFriendId !== null}
+                          className="rounded-full bg-accent px-3 py-1.5 text-[11px] font-bold text-white transition hover:opacity-90 disabled:opacity-60"
                         >
-                          Add Friend
+                          {requestingFriendId === user.id ? "Sending…" : "Add Friend"}
                         </button>
                       )}
                     </div>
@@ -470,9 +503,19 @@ export default function FriendsPage() {
                 </button>
                 <button
                   type="submit"
-                  className="mev-cta h-10 rounded-xl px-5 text-xs font-bold"
+                  disabled={savingContact}
+                  className="mev-cta inline-flex h-10 items-center justify-center gap-2 rounded-xl px-5 text-xs font-bold disabled:opacity-60"
                 >
-                  {editingContact ? "Save" : "Add Contact"}
+                  {savingContact ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Saving…
+                    </>
+                  ) : editingContact ? (
+                    "Save"
+                  ) : (
+                    "Add Contact"
+                  )}
                 </button>
               </div>
             </form>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
@@ -9,6 +9,7 @@ import {
   ArrowUpRight,
   ChevronDown,
   ChevronUp,
+  Loader2,
   Pencil,
   PiggyBank,
   Plus,
@@ -31,6 +32,10 @@ import {
 } from "@/lib/validation/transaction";
 import { CategoryIcon } from "@/components/ui/category-icon";
 import { cn } from "@/lib/utils";
+import {
+  getSubmissionIdentity,
+  type SubmissionIdentity,
+} from "@/lib/data/submission-identity";
 import type {
   CategoryMeta,
   RecurrenceFrequency,
@@ -51,6 +56,9 @@ export function QuickAddModal() {
   const [newCategoryOpen, setNewCategoryOpen] = useState(false);
   const [showAllCategories, setShowAllCategories] = useState(false);
   const [customOrderRevision, setCustomOrderRevision] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const submissionRef = useRef<SubmissionIdentity | null>(null);
 
   const defaultDate = `${activeMonthKey}-25`;
 
@@ -222,14 +230,22 @@ export function QuickAddModal() {
   };
 
   const onSubmit = async (values: TransactionFormValues) => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    try {
     const savingEntry = values.type === "savings";
     const cat = savingEntry
       ? undefined
       : (allCategories.find((c) => c.id === values.categoryId) ?? categories[0]);
 
+    const submission = getSubmissionIdentity(
+      submissionRef,
+      JSON.stringify(values)
+    );
     const ok = await saveTransaction(
       {
-        id: quickAdd.editingTransaction?.id ?? `tx-${Date.now()}`,
+        id: quickAdd.editingTransaction?.id ?? submission.id,
         type: values.type,
         amount: Number(values.amount),
         categoryId: savingEntry ? "savings" : (cat?.id ?? ""),
@@ -258,9 +274,9 @@ export function QuickAddModal() {
       },
       isEdit
     );
-
     if (!ok) return;
 
+    submissionRef.current = null;
     const label =
       values.type === "income"
         ? "Income"
@@ -277,6 +293,16 @@ export function QuickAddModal() {
           : `${label} added to preview`
     );
     closeQuickAdd();
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? `Could not save entry: ${error.message}`
+          : "Could not save entry. Please retry."
+      );
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   return (
@@ -630,10 +656,19 @@ export function QuickAddModal() {
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || saving}
                 className="mev-cta h-11 flex-1 rounded-xl px-6 text-sm font-bold sm:flex-none disabled:opacity-60"
               >
-                {isEdit ? "Update Entry" : "Save Entry"}
+                {saving || isSubmitting ? (
+                  <>
+                    <Loader2 className="mr-2 inline h-4 w-4 animate-spin" />
+                    Saving…
+                  </>
+                ) : isEdit ? (
+                  "Update Entry"
+                ) : (
+                  "Save Entry"
+                )}
               </button>
             </div>
           </form>

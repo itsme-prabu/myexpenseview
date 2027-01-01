@@ -1,4 +1,6 @@
 import type { Metadata, Viewport } from "next";
+import { Suspense } from "react";
+import Script from "next/script";
 import { Inter } from "next/font/google";
 import { Toaster } from "sonner";
 import { ThemeProvider } from "@/components/themes/theme-provider";
@@ -37,11 +39,25 @@ export default function RootLayout({
     <html lang="en" data-theme="lavender-blue" suppressHydrationWarning>
       <body className={`${inter.variable} font-sans antialiased`}>
         <ThemeProvider>
+          <Script id="restore-theme" strategy="beforeInteractive">
+            {`try { const theme = localStorage.getItem("myexpenseview.theme"); if (["lavender-blue", "ocean-blue", "mint-fresh", "sunset", "midnight", "rose-gold"].includes(theme || "")) document.documentElement.setAttribute("data-theme", theme); } catch {}`}
+          </Script>
           <AuthProvider>
             <SocialFinanceProvider>
               <NotificationsProvider>
                 <DashboardStateProvider>
-                  <PersistentAppShell>{children}</PersistentAppShell>
+                  <Suspense
+                    fallback={
+                      <div
+                        aria-busy="true"
+                        className="min-h-screen bg-background p-6"
+                      >
+                        <div className="mev-card mx-auto mt-8 h-64 max-w-5xl animate-pulse rounded-3xl bg-surface-muted/60" />
+                      </div>
+                    }
+                  >
+                    <PersistentAppShell>{children}</PersistentAppShell>
+                  </Suspense>
                   <Toaster
                     position="top-right"
                     richColors

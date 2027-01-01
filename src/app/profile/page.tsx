@@ -293,7 +293,7 @@ export default function ProfilePage() {
     toast.success("Profile picture removed.");
   };
 
-  const initials = (profile?.display_name || user?.email || "John")
+  const initials = (profile?.display_name || user?.email || "Preview")
     .slice(0, 2)
     .toUpperCase();
 

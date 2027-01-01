@@ -65,7 +65,7 @@ export function DashboardView() {
     profile?.display_name?.trim() ||
     metadataDisplayName ||
     user?.email?.split("@")[0] ||
-    "John";
+    "Preview";
   // Render a timezone-neutral greeting during SSR/hydration, then upgrade to
   // the user's local time-based greeting after mount (and keep it updated).
   const [greetingPhrase, setGreetingPhrase] = useState("Welcome Back");

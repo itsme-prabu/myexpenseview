@@ -178,8 +178,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
 
     supabase.auth
-      .getUser()
-      .then(({ data }) => applySessionUser(data.user ?? null))
+      .getSession()
+      .then(({ data }) => applySessionUser(data.session?.user ?? null))
       .catch(() => {
         if (active) setLoading(false);
       });

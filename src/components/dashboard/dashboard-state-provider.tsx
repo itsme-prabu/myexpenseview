@@ -23,6 +23,7 @@ import {
   getNextOccurrenceDate,
 } from "@/lib/calculations/dashboard";
 import { validateReceiptFile } from "@/lib/validation/transaction";
+import { createRecordId } from "@/lib/data/submission-identity";
 import type {
   BudgetItem,
   CategoryMeta,
@@ -42,6 +43,7 @@ interface QuickAddState {
 
 export interface SaveBudgetInput {
   id?: string;
+  idempotencyKey?: string;
   categoryId: string;
   categoryName: string;
   limitAmount: number;
@@ -73,7 +75,9 @@ interface DashboardStateContextValue {
     receiptFile?: File | null
   ) => Promise<boolean>;
   deleteTransaction: (id: string) => Promise<void>;
-  addCategory: (cat: Omit<CategoryMeta, "id">) => Promise<CategoryMeta | null>;
+  addCategory: (
+    cat: Omit<CategoryMeta, "id"> & { idempotencyKey?: string }
+  ) => Promise<CategoryMeta | null>;
   updateCategory: (cat: CategoryMeta) => Promise<boolean>;
   deleteCategory: (id: string, reassignToId?: string) => Promise<boolean>;
   reorderCategories: (
@@ -82,7 +86,10 @@ interface DashboardStateContextValue {
   ) => Promise<boolean>;
   saveBudget: (input: SaveBudgetInput) => Promise<boolean>;
   deleteBudget: (id: string) => Promise<boolean>;
-  saveOverallBudget: (limitAmount: number) => Promise<boolean>;
+  saveOverallBudget: (
+    limitAmount: number,
+    idempotencyKey?: string
+  ) => Promise<boolean>;
   toggleRecurringRule: (id: string, active: boolean) => Promise<void>;
   deleteRecurringRule: (id: string) => Promise<void>;
   refreshData: () => Promise<void>;
@@ -231,7 +238,9 @@ export function DashboardStateProvider({
     if (!supabase) return;
 
     const run = (async () => {
-      setLoadingData(true);
+      if (lastLoadedUserIdRef.current !== userId) {
+        setLoadingData(true);
+      }
       try {
         const [catRes, txRes, budRes, recRes] = await Promise.all([
           supabase
@@ -252,6 +261,10 @@ export function DashboardStateProvider({
             .eq("user_id", userId)
             .order("next_date", { ascending: true }),
         ]);
+        const failedQuery = [catRes, txRes, budRes, recRes].find(
+          (result) => result.error
+        );
+        if (failedQuery?.error) throw failedQuery.error;
 
         const loadedCategories: CategoryMeta[] = sortCategoriesList(
           (catRes.data ?? []).map((row, idx) => ({
@@ -497,6 +510,7 @@ export function DashboardStateProvider({
 
         const isSavings = tx.type === "savings";
         const payload = {
+          id: tx.id,
           user_id: user.id,
           type: tx.type,
           amount: tx.amount,
@@ -519,7 +533,9 @@ export function DashboardStateProvider({
             return false;
           }
         } else {
-          const { error } = await supabase.from("transactions").insert(payload);
+          const { error } = await supabase
+            .from("transactions")
+            .upsert(payload, { onConflict: "id", ignoreDuplicates: true });
           if (error) {
             toast.error(error.message);
             return false;
@@ -530,7 +546,8 @@ export function DashboardStateProvider({
               tx.date,
               tx.recurrenceFrequency
             );
-            await supabase.from("recurring_rules").insert({
+            await supabase.from("recurring_rules").upsert({
+              id: tx.id,
               user_id: user.id,
               frequency: tx.recurrenceFrequency,
               next_date: nextDate,
@@ -544,11 +561,18 @@ export function DashboardStateProvider({
                 description: (tx.description ?? "").trim(),
                 paymentMethod: tx.paymentMethod,
               },
-            });
+            }, { onConflict: "id", ignoreDuplicates: true });
           }
         }
 
-        await loadCloudData({ force: true });
+        setAllTransactions((prev) =>
+          isEdit
+            ? prev.map((existing) => (existing.id === tx.id ? tx : existing))
+            : prev.some((existing) => existing.id === tx.id)
+              ? prev
+              : [tx, ...prev]
+        );
+        void loadCloudData({ force: true });
         return true;
       }
 
@@ -607,7 +631,9 @@ export function DashboardStateProvider({
   );
 
   const addCategory = useCallback(
-    async (cat: Omit<CategoryMeta, "id">): Promise<CategoryMeta | null> => {
+    async (
+      cat: Omit<CategoryMeta, "id"> & { idempotencyKey?: string }
+    ): Promise<CategoryMeta | null> => {
       const sameTypeMax = categories
         .filter((c) => c.type === cat.type)
         .reduce((max, c, idx) => Math.max(max, c.sortOrder ?? idx), -1);
@@ -617,7 +643,8 @@ export function DashboardStateProvider({
         if (!supabase) return null;
         const { data, error } = await supabase
           .from("categories")
-          .insert({
+          .upsert({
+            ...(cat.idempotencyKey ? { id: cat.idempotencyKey } : {}),
             user_id: user.id,
             name: cat.name,
             type: cat.type,
@@ -626,7 +653,7 @@ export function DashboardStateProvider({
             icon: cat.icon,
             parent_id: cat.parentId ?? null,
             sort_order: nextSortOrder,
-          })
+          }, { onConflict: "id" })
           .select("*")
           .single();
         if (error || !data) {
@@ -649,7 +676,7 @@ export function DashboardStateProvider({
 
       const newCat: CategoryMeta = {
         ...cat,
-        id: `cat-${Date.now()}`,
+        id: cat.idempotencyKey ?? `cat-${Date.now()}`,
         sortOrder: nextSortOrder,
       };
       setCategories((prev) => sortCategoriesList([...prev, newCat]));
@@ -841,20 +868,50 @@ export function DashboardStateProvider({
             return false;
           }
         } else {
-          const { error } = await supabase.from("budgets").insert({
+          const budgetId = input.idempotencyKey ?? createRecordId();
+          const { error } = await supabase.from("budgets").upsert({
+            id: budgetId,
             user_id: user.id,
             category_id: input.categoryId,
             month: input.month,
             year: input.year,
             limit_amount: input.limitAmount,
             warning_threshold: input.warningThreshold,
-          });
+          }, { onConflict: "id", ignoreDuplicates: true });
           if (error) {
             toast.error(error.message);
             return false;
           }
         }
-        await loadCloudData({ force: true });
+        setBudgets((prev) => {
+          const existingIndex = prev.findIndex(
+            (budget) =>
+              budget.id === input.id ||
+              (budget.categoryId === input.categoryId &&
+                budget.month === input.month &&
+                budget.year === input.year)
+          );
+          const nextBudget: BudgetItem = {
+            id:
+              input.id ??
+              input.idempotencyKey ??
+              prev[existingIndex]?.id ??
+              createRecordId(),
+            categoryId: input.categoryId,
+            categoryName: input.categoryName,
+            limitAmount: input.limitAmount,
+            spentAmount: prev[existingIndex]?.spentAmount ?? 0,
+            warningThreshold: input.warningThreshold,
+            month: input.month,
+            year: input.year,
+          };
+          return existingIndex >= 0
+            ? prev.map((budget, idx) =>
+                idx === existingIndex ? nextBudget : budget
+              )
+            : [...prev, nextBudget];
+        });
+        void loadCloudData({ force: true });
         return true;
       }
 
@@ -930,11 +987,12 @@ export function DashboardStateProvider({
   );
 
   const saveOverallBudget = useCallback(
-    async (limitAmount: number): Promise<boolean> => {
+    async (limitAmount: number, idempotencyKey?: string): Promise<boolean> => {
       const { year, month } = monthKeyToParts(activeMonthKey);
       if (isCloud && user) {
         const supabase = createClient();
         if (!supabase) return false;
+        const budgetId = idempotencyKey ?? createRecordId();
         const { data: existing } = await supabase
           .from("budgets")
           .select("id")
@@ -954,20 +1012,25 @@ export function DashboardStateProvider({
             return false;
           }
         } else {
-          const { error } = await supabase.from("budgets").insert({
+          const { error } = await supabase.from("budgets").upsert({
+            id: budgetId,
             user_id: user.id,
             category_id: null,
             month,
             year,
             limit_amount: limitAmount,
             warning_threshold: 80,
-          });
+          }, { onConflict: "id", ignoreDuplicates: true });
           if (error) {
             toast.error(error.message);
             return false;
           }
         }
-        await loadCloudData({ force: true });
+        setOverallLimits((prev) => ({
+          ...prev,
+          [activeMonthKey]: limitAmount,
+        }));
+        void loadCloudData({ force: true });
         return true;
       }
 
@@ -1020,7 +1083,8 @@ export function DashboardStateProvider({
   const value = useMemo(
     () => ({
       mode,
-      loadingData,
+      loadingData:
+        loadingData || (isCloud && lastLoadedUserIdRef.current !== userId),
       months,
       activeMonthKey,
       setActiveMonthKey,
@@ -1051,6 +1115,8 @@ export function DashboardStateProvider({
     [
       mode,
       loadingData,
+      isCloud,
+      userId,
       months,
       activeMonthKey,
       categories,

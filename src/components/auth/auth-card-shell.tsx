@@ -56,13 +56,13 @@ export function AuthCardShell({
         <div className="p-6 sm:p-8 lg:col-span-7 flex flex-col justify-center">
           <div className="mb-6 flex items-center justify-between lg:hidden">
             <Link
-              href="/dashboard"
+              href="/dashboard?preview=1"
               className="mev-sidebar inline-flex items-center rounded-2xl px-3.5 py-2"
             >
               <BrandLogo />
             </Link>
             <Link
-              href="/dashboard"
+              href="/dashboard?preview=1"
               className="text-xs font-semibold text-accent hover:underline"
             >
               Preview
@@ -88,7 +88,7 @@ export function AuthCardShell({
                   <code className="font-mono">0002_savings_and_category_order.sql</code>, and{" "}
                   <code className="font-mono">0003_admin_notifications_phone_approvals.sql</code>.
                   Meanwhile, you can explore the full UI on the{" "}
-                  <Link href="/dashboard" className="font-bold underline">
+                  <Link href="/dashboard?preview=1" className="font-bold underline">
                     Dashboard Preview
                   </Link>
                   .

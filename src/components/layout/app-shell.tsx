@@ -11,7 +11,7 @@ import {
 } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
@@ -79,6 +79,9 @@ export function PersistentAppShell({
   children: React.ReactNode;
 }) {
   const pathname = usePathname() || "/";
+  const searchParams = useSearchParams();
+  const isExplicitPreview =
+    pathname === "/dashboard" && searchParams.get("preview") === "1";
   const router = useRouter();
   const routeHeader = getRouteHeader(pathname);
   const showShell = routeHeader !== null;
@@ -97,6 +100,8 @@ export function PersistentAppShell({
     activeDataset,
     quickAdd,
     openQuickAdd,
+    loadingData: dashboardDataLoading,
+    refreshData,
   } = useDashboardState();
   const {
     user,
@@ -108,7 +113,12 @@ export function PersistentAppShell({
     configured,
     requestSignOut,
   } = useAuth();
-  const { friendRequests, sharedSummary } = useSocialFinance();
+  const {
+    friendRequests,
+    sharedSummary,
+    loadingData: socialDataLoading,
+    refreshSocial,
+  } = useSocialFinance();
   const { unreadCount } = useNotifications();
 
   useEffect(() => {
@@ -122,6 +132,12 @@ export function PersistentAppShell({
       router.replace("/pending-approval");
     }
   }, [showShell, configured, loading, user, isAdmin, accountStatus, router]);
+
+  useEffect(() => {
+    if (!showShell || loading || user || isExplicitPreview) return;
+    const next = pathname === "/" ? "/dashboard" : pathname;
+    router.replace(`/login?next=${encodeURIComponent(next)}`);
+  }, [showShell, loading, user, pathname, router, isExplicitPreview]);
 
   // Mount the lazy QuickAddModal chunk the first time the user opens it,
   // then keep it mounted so subsequent opens are instantaneous.
@@ -222,7 +238,7 @@ export function PersistentAppShell({
     profile?.display_name?.trim() ||
     metadataDisplayName ||
     user?.email?.split("@")[0] ||
-    "John";
+    "Preview";
   const displayHandle = profile?.username
     ? `@${profile.username}`
     : user
@@ -236,6 +252,66 @@ export function PersistentAppShell({
     activePath === href || (href === "/dashboard" && activePath === "/");
 
   const isNavigating = Boolean(pendingHref);
+  const redirectingToLogin =
+    showShell && !configured && !isExplicitPreview;
+  const waitingForSession =
+    (configured && !isExplicitPreview && (loading || !user)) ||
+    redirectingToLogin;
+  const waitingForUserData =
+    configured &&
+    Boolean(user) &&
+    (dashboardDataLoading || socialDataLoading);
+
+  if (waitingForSession || waitingForUserData) {
+    return (
+      <div className="min-h-screen bg-background px-5 py-6 text-foreground sm:px-8">
+        <div className="mx-auto w-full max-w-5xl">
+          <div className="flex h-12 items-center">
+            <BrandLogo />
+          </div>
+          <main
+            aria-busy="true"
+            aria-live="polite"
+            className="mt-8 space-y-5"
+          >
+            <div className="space-y-2">
+              <div className="h-7 w-48 animate-pulse rounded-xl bg-surface-muted" />
+              <div className="h-3.5 w-64 animate-pulse rounded-lg bg-surface-muted" />
+            </div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {[0, 1, 2, 3].map((item) => (
+                <div
+                  key={item}
+                  className="mev-card h-24 animate-pulse rounded-2xl bg-surface-muted/60"
+                />
+              ))}
+            </div>
+            <div className="mev-card h-56 animate-pulse rounded-2xl bg-surface-muted/60" />
+            <p className="text-center text-xs text-muted">
+              {redirectingToLogin
+                ? "Opening sign in…"
+                : loading || !user
+                ? "Restoring your saved session… This may take a moment on a slow connection."
+                : "Loading your saved financial data…"}
+            </p>
+            {!loading && user && (
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void Promise.all([refreshData(), refreshSocial()]);
+                  }}
+                  className="mev-btn rounded-full border border-border bg-surface px-4 py-2 text-xs font-semibold text-foreground hover:bg-surface-muted"
+                >
+                  Retry loading
+                </button>
+              </div>
+            )}
+          </main>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <InsidePersistentShellContext.Provider value={true}>

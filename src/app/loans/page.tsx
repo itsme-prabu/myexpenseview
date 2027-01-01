@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { format } from "date-fns";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -10,6 +10,7 @@ import {
   HandCoins,
   History,
   Info,
+  Loader2,
   Pencil,
   Plus,
   Trash2,
@@ -23,6 +24,10 @@ import { useSocialFinance } from "@/components/social/social-provider";
 import { formatINR } from "@/lib/formatting/currency";
 import type { LoanRecord } from "@/types/social";
 import { cn } from "@/lib/utils";
+import {
+  getSubmissionIdentity,
+  type SubmissionIdentity,
+} from "@/lib/data/submission-identity";
 
 type LoanFilter = "all" | "lent" | "borrowed";
 
@@ -59,6 +64,12 @@ export default function LoansPage() {
   } = useSocialFinance();
 
   const [filter, setFilter] = useState<LoanFilter>("all");
+  const [savingLoan, setSavingLoan] = useState(false);
+  const [savingRepayment, setSavingRepayment] = useState(false);
+  const savingLoanRef = useRef(false);
+  const savingRepaymentRef = useRef(false);
+  const loanSubmissionRef = useRef<SubmissionIdentity | null>(null);
+  const repaymentSubmissionRef = useRef<SubmissionIdentity | null>(null);
 
   // Add / Edit Loan modal state
   const [loanModalOpen, setLoanModalOpen] = useState(false);
@@ -134,9 +145,6 @@ export default function LoansPage() {
 
     const lentRemaining = Math.max(0, lentPrincipal - lentRepaid);
     const borrowedRemaining = Math.max(0, borrowedPrincipal - borrowedRepaid);
-    const netCashOut = lentPrincipal - borrowedPrincipal;
-    const netRepaymentIn = lentRepaid - borrowedRepaid;
-
     return {
       lentPrincipal,
       lentRepaid,
@@ -144,13 +152,7 @@ export default function LoansPage() {
       borrowedPrincipal,
       borrowedRepaid,
       borrowedRemaining,
-      netOutstanding: lentRemaining - borrowedRemaining,
       openCount,
-      cashOutflow: lentPrincipal + borrowedRepaid,
-      cashInflow: borrowedPrincipal + lentRepaid,
-      netCashMovement: borrowedPrincipal + lentRepaid - (lentPrincipal + borrowedRepaid),
-      netCashOut,
-      netRepaymentIn,
     };
   }, [loans]);
 
@@ -188,6 +190,10 @@ export default function LoansPage() {
 
   const handleSaveLoan = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingLoanRef.current) return;
+    savingLoanRef.current = true;
+    setSavingLoan(true);
+    try {
     const amount = Number(principalInput);
     if (!Number.isFinite(amount) || amount <= 0) {
       toast.error("Enter a valid loan amount greater than ₹0.");
@@ -217,6 +223,18 @@ export default function LoansPage() {
       return;
     }
 
+    const submission = getSubmissionIdentity(
+      loanSubmissionRef,
+      JSON.stringify({
+        selectedPersonKey,
+        manualNameInput,
+        loanType,
+        amount,
+        loanDate,
+        loanNote,
+      }),
+      selectedPersonKey === "__new__" ? 1 : 0
+    );
     let contactId: string | null = null;
     let linkedUserId: string | null = null;
     let contactName = "";
@@ -227,7 +245,11 @@ export default function LoansPage() {
         toast.error("Enter a person name or select an existing contact.");
         return;
       }
-      const created = await addManualContact(cleanName);
+      const created = await addManualContact(
+        cleanName,
+        undefined,
+        submission.childIds[0]
+      );
       if (!created) return;
       contactId = created.id;
       contactName = created.name;
@@ -250,15 +272,21 @@ export default function LoansPage() {
       principalAmount: amount,
       loanDate,
       note: loanNote,
+      idempotencyKey: submission.id,
     });
 
     if (ok) {
+      loanSubmissionRef.current = null;
       toast.success(
         loanType === "lent"
           ? `Recorded ${formatINR(amount)} lent to ${contactName}`
           : `Recorded ${formatINR(amount)} borrowed from ${contactName}`
       );
       setLoanModalOpen(false);
+    }
+    } finally {
+      savingLoanRef.current = false;
+      setSavingLoan(false);
     }
   };
 
@@ -272,6 +300,10 @@ export default function LoansPage() {
 
   const handleRecordRepayment = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRepaymentRef.current) return;
+    savingRepaymentRef.current = true;
+    setSavingRepayment(true);
+    try {
     if (!repayLoan) return;
     const amt = Number(repayAmount);
     if (!Number.isFinite(amt) || amt <= 0) {
@@ -286,13 +318,24 @@ export default function LoansPage() {
       return;
     }
 
+    const submission = getSubmissionIdentity(
+      repaymentSubmissionRef,
+      JSON.stringify({
+        loanId: repayLoan.id,
+        amount: amt,
+        paymentDate: repayDate,
+        note: repayNote,
+      })
+    );
     const ok = await recordLoanRepayment(
       repayLoan.id,
       amt,
       repayDate,
-      repayNote
+      repayNote,
+      submission.id
     );
     if (ok) {
+      repaymentSubmissionRef.current = null;
       const settledNow = amt >= remaining - 0.001;
       toast.success(
         settledNow
@@ -300,6 +343,10 @@ export default function LoansPage() {
           : `Recorded ${formatINR(amt, true)} repayment`
       );
       setRepayLoan(null);
+    }
+    } finally {
+      savingRepaymentRef.current = false;
+      setSavingRepayment(false);
     }
   };
 
@@ -325,7 +372,7 @@ export default function LoansPage() {
         </div>
 
         {/* Summary KPI Cards */}
-        <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:max-w-4xl">
           <div className="mev-card mev-card-interactive rounded-2xl p-4 sm:p-5">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-medium text-muted">Money Lent Total</p>
@@ -358,49 +405,6 @@ export default function LoansPage() {
             </p>
           </div>
 
-          <div className="mev-card mev-card-interactive rounded-2xl p-4 sm:p-5">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-medium text-muted">Net Outstanding</p>
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-violet-500/15 text-violet-600 dark:text-violet-400">
-                <HandCoins className="h-4 w-4" />
-              </span>
-            </div>
-            <p
-              className={cn(
-                "mt-1.5 text-2xl font-extrabold tabular-nums",
-                metrics.netOutstanding >= 0
-                  ? "text-emerald-600 dark:text-emerald-400"
-                  : "text-rose-500"
-              )}
-            >
-              {metrics.netOutstanding >= 0 ? "+" : "-"}
-              {formatINR(Math.abs(metrics.netOutstanding))}
-            </p>
-            <p className="mt-0.5 text-[11px] text-muted">
-              {metrics.netOutstanding >= 0
-                ? "Net owed to you"
-                : "Net you owe"}
-            </p>
-          </div>
-
-          <div className="mev-card mev-card-interactive rounded-2xl p-4 sm:p-5">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-medium text-muted">
-                Loan Cash Movement
-              </p>
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400">
-                <Wallet className="h-4 w-4" />
-              </span>
-            </div>
-            <p className="mt-1.5 text-xl font-extrabold text-foreground tabular-nums">
-              {metrics.netCashMovement >= 0 ? "+" : "-"}
-              {formatINR(Math.abs(metrics.netCashMovement))}
-            </p>
-            <p className="mt-0.5 text-[11px] text-muted tabular-nums">
-              In {formatINR(metrics.cashInflow)} • Out{" "}
-              {formatINR(metrics.cashOutflow)}
-            </p>
-          </div>
         </section>
 
         {/* Filter Tabs + Add Loan CTA */}
@@ -800,9 +804,19 @@ export default function LoansPage() {
                 </button>
                 <button
                   type="submit"
-                  className="mev-cta h-10 rounded-xl px-5 text-xs font-bold"
+                  disabled={savingLoan}
+                  className="mev-cta inline-flex h-10 items-center justify-center gap-2 rounded-xl px-5 text-xs font-bold disabled:opacity-60"
                 >
-                  {editingLoan ? "Update Loan" : "Save Loan"}
+                  {savingLoan ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Saving…
+                    </>
+                  ) : editingLoan ? (
+                    "Update Loan"
+                  ) : (
+                    "Save Loan"
+                  )}
                 </button>
               </div>
             </form>
@@ -895,9 +909,17 @@ export default function LoansPage() {
                 </button>
                 <button
                   type="submit"
-                  className="mev-cta h-10 rounded-xl px-5 text-xs font-bold"
+                  disabled={savingRepayment}
+                  className="mev-cta inline-flex h-10 items-center justify-center gap-2 rounded-xl px-5 text-xs font-bold disabled:opacity-60"
                 >
-                  Save Repayment
+                  {savingRepayment ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Saving…
+                    </>
+                  ) : (
+                    "Save Repayment"
+                  )}
                 </button>
               </div>
             </form>

@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { format } from "date-fns";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   Check,
   Clock,
+  Loader2,
   Plus,
   Trash2,
   UserPlus,
@@ -25,6 +26,10 @@ import {
 import { formatINR } from "@/lib/formatting/currency";
 import type { ParticipantRef, SharedExpenseRecord } from "@/types/social";
 import { cn } from "@/lib/utils";
+import {
+  getSubmissionIdentity,
+  type SubmissionIdentity,
+} from "@/lib/data/submission-identity";
 
 export default function SharedExpensesPage() {
   const {
@@ -64,6 +69,15 @@ export default function SharedExpensesPage() {
 
   // Quick manual contact inline
   const [quickName, setQuickName] = useState("");
+  const [savingSharedExpense, setSavingSharedExpense] = useState(false);
+  const [savingSettlement, setSavingSettlement] = useState(false);
+  const [addingContact, setAddingContact] = useState(false);
+  const savingSharedExpenseRef = useRef(false);
+  const savingSettlementRef = useRef(false);
+  const addingContactRef = useRef(false);
+  const sharedExpenseSubmissionRef = useRef<SubmissionIdentity | null>(null);
+  const settlementSubmissionRef = useRef<SubmissionIdentity | null>(null);
+  const contactSubmissionRef = useRef<SubmissionIdentity | null>(null);
 
   // Settle modal state
   const [settleDebt, setSettleDebt] = useState<OutstandingDebtRow | null>(null);
@@ -163,18 +177,38 @@ export default function SharedExpensesPage() {
   };
 
   const handleQuickAddContact = async () => {
-    if (!quickName.trim()) return;
-    const created = await addManualContact(quickName);
-    if (created) {
-      const nextKey = `contact:${created.id}`;
-      setSelectedKeys((prev) => [...prev, nextKey]);
-      setQuickName("");
-      toast.success(`Added ${created.name}`);
+    if (!quickName.trim() || addingContactRef.current) return;
+    addingContactRef.current = true;
+    setAddingContact(true);
+    try {
+      const submission = getSubmissionIdentity(
+        contactSubmissionRef,
+        quickName.trim()
+      );
+      const created = await addManualContact(
+        quickName,
+        undefined,
+        submission.id
+      );
+      if (created) {
+        contactSubmissionRef.current = null;
+        const nextKey = `contact:${created.id}`;
+        setSelectedKeys((prev) => [...prev, nextKey]);
+        setQuickName("");
+        toast.success(`Added ${created.name}`);
+      }
+    } finally {
+      addingContactRef.current = false;
+      setAddingContact(false);
     }
   };
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingSharedExpenseRef.current) return;
+    savingSharedExpenseRef.current = true;
+    setSavingSharedExpense(true);
+    try {
     if (!title.trim() || numericTotal <= 0) {
       toast.error("Enter a title and valid total amount.");
       return;
@@ -195,7 +229,25 @@ export default function SharedExpensesPage() {
       selectedParticipants[0];
     const cat = expenseCategories.find((c) => c.id === categoryId);
 
+    const submission = getSubmissionIdentity(
+      sharedExpenseSubmissionRef,
+      JSON.stringify({
+        title: title.trim(),
+        numericTotal,
+        categoryId,
+        expenseDate,
+        paidByKey,
+        splitType,
+        note: note.trim(),
+        selectedKeys,
+        computedShares,
+        recordMyShare,
+      }),
+      computedShares.length + (recordMyShare && myShareAmount > 0 ? 1 : 0)
+    );
     const ok = await createSharedExpense({
+      idempotencyKey: submission.id,
+      participantIds: submission.childIds.slice(0, computedShares.length),
       title: title.trim(),
       totalAmount: numericTotal,
       categoryId: cat?.id ?? null,
@@ -210,9 +262,9 @@ export default function SharedExpensesPage() {
     if (ok) {
       // Record ONLY my personal share in personal transactions to prevent double counting!
       if (recordMyShare && myShareAmount > 0) {
-        await saveTransaction(
+        if (!await saveTransaction(
           {
-            id: `tx-sh-${Date.now()}`,
+            id: submission.childIds[computedShares.length],
             type: "expense",
             amount: myShareAmount,
             categoryId: cat?.id ?? "",
@@ -226,11 +278,16 @@ export default function SharedExpensesPage() {
             isShared: true,
           },
           false
-        );
+        )) return;
       }
 
+      sharedExpenseSubmissionRef.current = null;
       toast.success("Shared expense created!");
       setCreateOpen(false);
+    }
+    } finally {
+      savingSharedExpenseRef.current = false;
+      setSavingSharedExpense(false);
     }
   };
 
@@ -694,11 +751,16 @@ export default function SharedExpensesPage() {
                   />
                   <button
                     type="button"
+                    disabled={addingContact}
                     onClick={handleQuickAddContact}
-                    className="inline-flex h-9 items-center gap-1 rounded-xl border border-border bg-surface px-3 text-xs font-bold text-accent hover:bg-accent-soft"
+                    className="inline-flex h-9 items-center gap-1 rounded-xl border border-border bg-surface px-3 text-xs font-bold text-accent hover:bg-accent-soft disabled:opacity-60"
                   >
-                    <UserPlus className="h-3.5 w-3.5" />
-                    Add
+                    {addingContact ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <UserPlus className="h-3.5 w-3.5" />
+                    )}
+                    {addingContact ? "Saving…" : "Add"}
                   </button>
                 </div>
               </div>
@@ -845,9 +907,17 @@ export default function SharedExpensesPage() {
                 </button>
                 <button
                   type="submit"
-                  className="mev-cta h-10 rounded-xl px-5 text-xs font-bold"
+                  disabled={savingSharedExpense}
+                  className="mev-cta inline-flex h-10 items-center justify-center gap-2 rounded-xl px-5 text-xs font-bold disabled:opacity-60"
                 >
-                  Save Expense
+                  {savingSharedExpense ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Saving…
+                    </>
+                  ) : (
+                    "Save Expense"
+                  )}
                 </button>
               </div>
             </form>
@@ -875,21 +945,40 @@ export default function SharedExpensesPage() {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
+                if (savingSettlementRef.current) return;
+                savingSettlementRef.current = true;
+                setSavingSettlement(true);
+                try {
                 if (!settleDebt) return;
                 const amt = Number(settleAmount);
+                const submission = getSubmissionIdentity(
+                  settlementSubmissionRef,
+                  JSON.stringify({
+                    debtId: settleDebt.id,
+                    amount: amt,
+                    paymentDate: settleDate,
+                    note: settleNote,
+                  })
+                );
                 const ok = await recordSettlement({
                   debt: settleDebt,
                   amount: amt,
                   paymentDate: settleDate,
                   note: settleNote,
+                  idempotencyKey: submission.id,
                 });
                 if (ok) {
+                  settlementSubmissionRef.current = null;
                   toast.success(
                     settleDebt.contactType === "registered"
                       ? "Payment recorded (awaiting confirmation)"
                       : "Settlement confirmed!"
                   );
                   setSettleDebt(null);
+                }
+                } finally {
+                  savingSettlementRef.current = false;
+                  setSavingSettlement(false);
                 }
               }}
               className="mt-4 space-y-3.5"
@@ -948,9 +1037,17 @@ export default function SharedExpensesPage() {
                 </button>
                 <button
                   type="submit"
-                  className="mev-cta h-10 rounded-xl px-5 text-xs font-bold"
+                  disabled={savingSettlement}
+                  className="mev-cta inline-flex h-10 items-center justify-center gap-2 rounded-xl px-5 text-xs font-bold disabled:opacity-60"
                 >
-                  Save Payment
+                  {savingSettlement ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Saving…
+                    </>
+                  ) : (
+                    "Save Payment"
+                  )}
                 </button>
               </div>
             </form>

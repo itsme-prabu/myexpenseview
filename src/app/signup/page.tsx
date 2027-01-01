@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
@@ -30,6 +30,7 @@ function SignupForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
+  const submitLockRef = useRef(false);
 
   const {
     register,
@@ -49,13 +50,15 @@ function SignupForm() {
   });
 
   const onSubmit = async (values: SignupValues) => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setFormError(null);
-    if (!configured) {
-      setFormError("Connect Supabase in .env.local first to request an account.");
-      return;
-    }
-
     try {
+      if (!configured) {
+        setFormError("Connect Supabase in .env.local first to request an account.");
+        return;
+      }
+
       const res = await fetch("/api/auth/request-signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -72,6 +75,8 @@ function SignupForm() {
       toast.success("Account request submitted — waiting for admin approval.");
     } catch {
       setFormError("Network error. Please try again.");
+    } finally {
+      submitLockRef.current = false;
     }
   };
 
@@ -172,7 +177,7 @@ function SignupForm() {
             htmlFor="signup-email"
             className="mb-1.5 block text-xs font-semibold text-foreground"
           >
-            Email address <span className="font-normal text-muted">(one email per account)</span>
+            Email address <span className="font-normal text-muted"></span>
           </label>
           <input
             id="signup-email"
@@ -196,7 +201,6 @@ function SignupForm() {
           >
             Phone number{" "}
             <span className="font-normal text-muted">
-              (optional • private • no SMS OTP)
             </span>
           </label>
           <div className="flex gap-2">
@@ -301,7 +305,7 @@ function SignupForm() {
           className="mev-cta mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-bold disabled:opacity-60"
         >
           {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
-          Submit Account Request
+          {isSubmitting ? "Saving…" : "Submit Account Request"}
         </button>
 
         <p className="text-center text-xs text-muted">

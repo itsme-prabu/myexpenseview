@@ -37,8 +37,11 @@ import type {
   LoanSummaryData,
   SharedExpenseSummaryData,
 } from "@/types/finance";
+import { createRecordId } from "@/lib/data/submission-identity";
 
 export interface CreateSharedExpenseInput {
+  idempotencyKey?: string;
+  participantIds?: string[];
   title: string;
   totalAmount: number;
   categoryId?: string | null;
@@ -51,6 +54,7 @@ export interface CreateSharedExpenseInput {
 }
 
 export interface RecordSettlementInput {
+  idempotencyKey?: string;
   debt: OutstandingDebtRow;
   amount: number;
   paymentDate: string;
@@ -58,6 +62,7 @@ export interface RecordSettlementInput {
 }
 
 export interface CreateLoanInput {
+  idempotencyKey?: string;
   contactId?: string | null;
   linkedUserId?: string | null;
   contactName: string;
@@ -69,6 +74,7 @@ export interface CreateLoanInput {
 
 interface SocialContextValue {
   mode: "cloud" | "demo";
+  loadingData: boolean;
   currentUserId: string;
   friends: FriendProfile[];
   friendRequests: FriendRequestRecord[];
@@ -84,11 +90,16 @@ interface SocialContextValue {
     requestId: string,
     accept: boolean
   ) => Promise<boolean>;
-  addManualContact: (name: string, note?: string) => Promise<ManualContactRecord | null>;
+  addManualContact: (
+    name: string,
+    note?: string,
+    idempotencyKey?: string
+  ) => Promise<ManualContactRecord | null>;
   updateManualContact: (
     id: string,
     name: string,
-    note?: string
+    note?: string,
+    idempotencyKey?: string
   ) => Promise<boolean>;
   archiveOrDeleteContact: (id: string) => Promise<boolean>;
   createSharedExpense: (input: CreateSharedExpenseInput) => Promise<boolean>;
@@ -114,7 +125,8 @@ interface SocialContextValue {
     loanId: string,
     amount: number,
     paymentDate: string,
-    note?: string
+    note?: string,
+    idempotencyKey?: string
   ) => Promise<boolean>;
   refreshSocial: () => Promise<void>;
 }
@@ -178,6 +190,10 @@ export function SocialFinanceProvider({
           .eq("owner_id", userId)
           .order("loan_date", { ascending: false }),
       ]);
+      const failedQuery = [frRes, ctRes, seRes, lnRes].find(
+        (result) => result.error
+      );
+      if (failedQuery?.error) throw failedQuery.error;
 
       // Fetch profiles for any users referenced in friendships
       const otherIds = new Set<string>();
@@ -581,7 +597,8 @@ export function SocialFinanceProvider({
   const addManualContact = useCallback(
     async (
       name: string,
-      note?: string
+      note?: string,
+      idempotencyKey?: string
     ): Promise<ManualContactRecord | null> => {
       const trimmed = name.trim();
       if (!trimmed) return null;
@@ -591,24 +608,31 @@ export function SocialFinanceProvider({
         if (!supabase) return null;
         const { data, error } = await supabase
           .from("contacts")
-          .insert({
+          .upsert({
+            ...(idempotencyKey ? { id: idempotencyKey } : {}),
             owner_id: user.id,
             name: trimmed,
             note: note?.trim() || null,
-          })
+          }, { onConflict: "id" })
           .select("*")
           .single();
         if (error || !data) {
           toast.error(error?.message ?? "Failed to add contact");
           return null;
         }
-        await loadCloudSocial({ force: true });
-        return {
+        const created = {
           id: data.id as string,
           name: data.name as string,
           note: (data.note as string | undefined) ?? undefined,
           createdAt: data.created_at as string,
         };
+        setManualContacts((prev) =>
+          prev.some((contact) => contact.id === created.id)
+            ? prev
+            : [created, ...prev]
+        );
+        void loadCloudSocial({ force: true });
+        return created;
       }
 
       const created: ManualContactRecord = {
@@ -706,9 +730,11 @@ export function SocialFinanceProvider({
         const supabase = createClient();
         if (!supabase) return false;
 
+        const sharedExpenseId = input.idempotencyKey ?? createRecordId();
         const { data: se, error: seErr } = await supabase
           .from("shared_expenses")
-          .insert({
+          .upsert({
+            id: sharedExpenseId,
             creator_id: user.id,
             title: input.title,
             total_amount: input.totalAmount,
@@ -724,7 +750,7 @@ export function SocialFinanceProvider({
             expense_date: input.expenseDate,
             split_type: input.splitType,
             note: input.note || null,
-          })
+          }, { onConflict: "id" })
           .select("id")
           .single();
 
@@ -733,7 +759,10 @@ export function SocialFinanceProvider({
           return false;
         }
 
-        const participantRows = input.shares.map((s) => ({
+        const participantRows = input.shares.map((s, idx) => ({
+          ...(input.participantIds?.[idx]
+            ? { id: input.participantIds[idx] }
+            : {}),
           shared_expense_id: se.id,
           user_id:
             s.participant.kind === "me"
@@ -752,14 +781,59 @@ export function SocialFinanceProvider({
 
         const { error: partErr } = await supabase
           .from("shared_expense_participants")
-          .insert(participantRows);
+          .upsert(participantRows, { onConflict: "id", ignoreDuplicates: true });
 
         if (partErr) {
           toast.error(partErr.message);
           return false;
         }
 
-        await loadCloudSocial({ force: true });
+        const createdExpense: SharedExpenseRecord = {
+          id: se.id as string,
+          creatorId: user.id,
+          title: input.title,
+          totalAmount: input.totalAmount,
+          categoryId: input.categoryId ?? null,
+          categoryName: input.categoryName,
+          paidByUserId:
+            input.paidBy.kind === "me"
+              ? user.id
+              : input.paidBy.userId ?? null,
+          paidByContactId:
+            input.paidBy.kind === "manual"
+              ? input.paidBy.contactId ?? null
+              : null,
+          paidByName: input.paidBy.displayName,
+          paidByIsMe: input.paidBy.kind === "me",
+          expenseDate: input.expenseDate,
+          splitType: input.splitType,
+          note: input.note,
+          participants: input.shares.map((share, idx) => ({
+            id: input.participantIds?.[idx] ?? createRecordId(),
+            sharedExpenseId: se.id as string,
+            userId:
+              share.participant.kind === "me"
+                ? user.id
+                : share.participant.userId ?? null,
+            contactId:
+              share.participant.kind === "manual"
+                ? share.participant.contactId ?? null
+                : null,
+            displayName: share.participant.displayName,
+            shareAmount: share.amount,
+            isCurrentUser: share.participant.kind === "me",
+          })),
+          settlements: [],
+          createdAt: new Date().toISOString(),
+        };
+        setSharedExpenses((prev) =>
+          prev.some((expense) => expense.id === createdExpense.id)
+            ? prev.map((expense) =>
+                expense.id === createdExpense.id ? createdExpense : expense
+              )
+            : [createdExpense, ...prev]
+        );
+        void loadCloudSocial({ force: true });
         return true;
       }
 
@@ -848,7 +922,9 @@ export function SocialFinanceProvider({
       if (isCloud && user) {
         const supabase = createClient();
         if (!supabase) return false;
-        const { error } = await supabase.from("settlements").insert({
+        const settlementId = input.idempotencyKey ?? createRecordId();
+        const { error } = await supabase.from("settlements").upsert({
+          id: settlementId,
           shared_expense_id: debt.sharedExpenseId,
           recorded_by_id: user.id,
           payer_user_id: debt.payerUserId ?? null,
@@ -859,12 +935,44 @@ export function SocialFinanceProvider({
           payment_date: paymentDate,
           status,
           note: note?.trim() || null,
-        });
+        }, { onConflict: "id", ignoreDuplicates: true });
         if (error) {
           toast.error(error.message);
           return false;
         }
-        await loadCloudSocial({ force: true });
+        setSharedExpenses((prev) =>
+          prev.map((expense) =>
+            expense.id !== debt.sharedExpenseId
+              ? expense
+              : {
+                  ...expense,
+                  settlements: [
+                    {
+                      id: settlementId,
+                      sharedExpenseId: expense.id,
+                      recordedById: user.id,
+                      payerUserId: debt.payerUserId ?? null,
+                      payerContactId: debt.payerContactId ?? null,
+                      receiverUserId: debt.receiverUserId ?? null,
+                      receiverContactId: debt.receiverContactId ?? null,
+                      payerName:
+                        debt.direction === "you_owe" ? "Me" : debt.personName,
+                      receiverName:
+                        debt.direction === "owed_to_you" ? "Me" : debt.personName,
+                      amount,
+                      paymentDate,
+                      status,
+                      note: note?.trim() || undefined,
+                      createdAt: new Date().toISOString(),
+                    },
+                    ...expense.settlements.filter(
+                      (settlement) => settlement.id !== settlementId
+                    ),
+                  ],
+                }
+          )
+        );
+        void loadCloudSocial({ force: true });
         return true;
       }
 
@@ -946,7 +1054,9 @@ export function SocialFinanceProvider({
       if (isCloud && user) {
         const supabase = createClient();
         if (!supabase) return false;
-        const { error } = await supabase.from("loans").insert({
+        const loanId = input.idempotencyKey ?? createRecordId();
+        const { error } = await supabase.from("loans").upsert({
+          id: loanId,
           owner_id: user.id,
           contact_id: input.contactId ?? null,
           linked_user_id: input.linkedUserId ?? null,
@@ -956,12 +1066,30 @@ export function SocialFinanceProvider({
           loan_date: input.loanDate,
           note: input.note?.trim() || null,
           status: "open",
-        });
+        }, { onConflict: "id", ignoreDuplicates: true });
         if (error) {
           toast.error(error.message);
           return false;
         }
-        await loadCloudSocial({ force: true });
+        const newLoan: LoanRecord = {
+          id: loanId,
+          contactId: input.contactId ?? null,
+          linkedUserId: input.linkedUserId ?? null,
+          contactName: input.contactName,
+          type: input.type,
+          principalAmount: input.principalAmount,
+          loanDate: input.loanDate,
+          note: input.note?.trim() || undefined,
+          status: "open",
+          repayments: [],
+          createdAt: new Date().toISOString(),
+        };
+        setLoans((prev) =>
+          prev.some((loan) => loan.id === loanId)
+            ? prev.map((loan) => (loan.id === loanId ? newLoan : loan))
+            : [newLoan, ...prev]
+        );
+        void loadCloudSocial({ force: true });
         return true;
       }
 
@@ -1078,7 +1206,8 @@ export function SocialFinanceProvider({
       loanId: string,
       amount: number,
       paymentDate: string,
-      note?: string
+      note?: string,
+      idempotencyKey?: string
     ): Promise<boolean> => {
       const target = loans.find((l) => l.id === loanId);
       if (!target) return false;
@@ -1099,23 +1228,52 @@ export function SocialFinanceProvider({
       if (isCloud && user) {
         const supabase = createClient();
         if (!supabase) return false;
-        const { error } = await supabase.from("loan_repayments").insert({
+        const repaymentId = idempotencyKey ?? createRecordId();
+        const { error } = await supabase.from("loan_repayments").upsert({
+          id: repaymentId,
           loan_id: loanId,
           owner_id: user.id,
           amount,
           payment_date: paymentDate,
           note: note?.trim() || null,
-        });
+        }, { onConflict: "id", ignoreDuplicates: true });
         if (error) {
           toast.error(error.message);
           return false;
         }
-        await supabase
+        const { error: statusError } = await supabase
           .from("loans")
           .update({ status: nextStatus })
           .eq("id", loanId)
           .eq("owner_id", user.id);
-        await loadCloudSocial({ force: true });
+        if (statusError) {
+          toast.error(statusError.message);
+          return false;
+        }
+        setLoans((prev) =>
+          prev.map((loan) =>
+            loan.id !== loanId
+              ? loan
+              : {
+                  ...loan,
+                  status: nextStatus,
+                  repayments: [
+                    {
+                      id: repaymentId,
+                      loanId,
+                      amount,
+                      paymentDate,
+                      note: note?.trim() || undefined,
+                      createdAt: new Date().toISOString(),
+                    },
+                    ...loan.repayments.filter(
+                      (repayment) => repayment.id !== repaymentId
+                    ),
+                  ],
+                }
+          )
+        );
+        void loadCloudSocial({ force: true });
         return true;
       }
 
@@ -1148,6 +1306,7 @@ export function SocialFinanceProvider({
   const value = useMemo(
     () => ({
       mode,
+      loadingData: isCloud && lastLoadedUserIdRef.current !== userId,
       currentUserId,
       friends,
       friendRequests,
@@ -1175,6 +1334,8 @@ export function SocialFinanceProvider({
     }),
     [
       mode,
+      isCloud,
+      userId,
       currentUserId,
       friends,
       friendRequests,
